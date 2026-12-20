@@ -70,15 +70,16 @@ export default {
       }
 
       // Rutas limpias SPA para Cortesía (/cortesia/:code) y Activación de Llavero (/activar-llavero/:token)
+      // Nota: pedir "/" a env.ASSETS evita el 307 automático de Cloudflare Pretty URLs sobre "/index.html"
       if (path.startsWith("/cortesia/") || path.startsWith("/activar-llavero/")) {
-        const indexReq = new Request(new URL("/index.html", url.origin), request);
+        const indexReq = new Request(new URL("/", url.origin), { method: "GET", headers: request.headers });
         const res = await env.ASSETS.fetch(indexReq);
         return applySecurityHeaders(res);
       }
 
-      // Ruta limpia del Panel de Autogestión (/panel)
+      // Ruta limpia del Panel de Autogestión (/panel) — env.ASSETS sirve public/panel.html directo en /panel sin 307
       if (path === "/panel" || path === "/panel/") {
-        const panelReq = new Request(new URL("/panel.html", url.origin), request);
+        const panelReq = new Request(new URL("/panel", url.origin), { method: "GET", headers: request.headers });
         const res = await env.ASSETS.fetch(panelReq);
         return applySecurityHeaders(res);
       }
