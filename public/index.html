@@ -1,0 +1,185 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>DIGITAL CARD — Bienvenida, Registro y Acceso</title>
+  <link rel="stylesheet" href="/css/portal.css">
+</head>
+<body>
+  <header class="site-header">
+    <div class="brand-wrap">
+      <img id="official-logo" class="brand-logo" alt="Logotipo DIGITAL CARD" hidden>
+      <span class="gold-title">DIGITAL CARD</span>
+    </div>
+    <nav class="row-wrap">
+      <a id="link-directory" class="btn btn-sm" href="https://digitalcard.waltermediastudio.com/directorio">Directorio Público</a>
+      <button id="btn-paypal-modal" class="btn btn-gold btn-sm" type="button">Precios Internacionales (PayPal)</button>
+      <a id="btn-go-panel" class="btn btn-ok btn-sm" href="/panel" hidden>Ir a Mi Panel</a>
+    </nav>
+  </header>
+
+  <main class="container">
+    <!-- Banner publicitario Cabecera 800x200 px (4:1) -->
+    <a id="banner-home-header" class="ad-banner-slot" target="_blank" rel="noopener"></a>
+
+    <!-- Contexto especial (Cortesía 1 Mes o Llavero NFC Pregrabado) -->
+    <section id="special-flow-banner" class="notice-bar" hidden></section>
+
+    <!-- Tarifas administrables en MXN -->
+    <section class="card">
+      <div class="row-wrap" style="justify-content:space-between; margin-bottom:0.8rem;">
+        <h1 class="card-title" style="margin:0;">Planes Anuales (MXN) — Infraestructura Cloudflare Edge &amp; NFC</h1>
+        <small style="color:#a1a1aa;">Pasarela activa: PayPal (USD/MXN) · Próximamente: Mercado Pago y Stripe</small>
+      </div>
+      <div id="prices-grid" class="grid-cards"></div>
+    </section>
+
+    <!-- Bloque Principal: Registro Blindado / Iniciar Sesión -->
+    <section id="registro-box" class="card">
+      <div class="tabs-bar">
+        <button id="tab-btn-register" class="tab-btn active" type="button">Registro</button>
+        <button id="tab-btn-login" class="tab-btn" type="button">Iniciar sesión</button>
+      </div>
+
+      <!-- Pestaña REGISTRO -->
+      <div id="view-register">
+        <!-- 4 Casillas Legales Obligatorias antes de habilitar registro, pago, WhatsApp o NIP -->
+        <div class="legal-box" style="margin-bottom:1rem;">
+          <strong style="color:#d4af37;">Aceptación Legal Obligatoria (4 Casillas Requeridas)</strong>
+          <small style="color:#a1a1aa;">
+            Debes marcar las 4 casillas antes de habilitar el botón de registro, pago con PayPal, WhatsApp oficial o ingreso de NIP. Si no concluyes el proceso, no se genera ningún cargo ni registro en D1.
+          </small>
+          <label class="legal-item">
+            <input id="chk-terms" type="checkbox">
+            <span>1) Acepto los <strong>Términos de Servicio y Condiciones de Suscripción</strong>. <button id="btn-read-terms" class="btn btn-sm" type="button">Leer</button></span>
+          </label>
+          <label class="legal-item">
+            <input id="chk-retention" type="checkbox">
+            <span>2) Acepto la <strong>Política de Retención y Respaldo</strong> (copia privada soft-delete y huella de 120 días). <button id="btn-read-retention" class="btn btn-sm" type="button">Leer</button></span>
+          </label>
+          <label class="legal-item">
+            <input id="chk-privacy" type="checkbox">
+            <span>3) Acepto el <strong>Aviso de Privacidad (LFPDPPP de México)</strong>. <button id="btn-read-privacy" class="btn btn-sm" type="button">Leer</button></span>
+          </label>
+          <label class="legal-item">
+            <input id="chk-lawful" type="checkbox">
+            <span>4) Acepto la declaración de <strong>Uso Lícito y Deslinde Total de Responsabilidad</strong> a favor de Walter Media Studio y DIGITAL CARD (asumiendo responsabilidad exclusiva por contenidos, enlaces y productos publicados). <button id="btn-read-lawful" class="btn btn-sm" type="button">Leer</button></span>
+          </label>
+        </div>
+
+        <!-- Paso 1: Vincular cuenta Gmail inmutable vía Google OAuth 2.0 -->
+        <div id="oauth-step-box" class="row-wrap" style="margin-bottom:1rem;">
+          <a id="btn-google-register" class="btn btn-gold" aria-disabled="true" href="/auth/google/start?return_to=/?tab=register">1. Vincular cuenta Gmail (Google OAuth 2.0)</a>
+          <a id="btn-wa-official" class="btn btn-ok" aria-disabled="true" target="_blank" rel="noopener" href="#">Solicitar NIP / Asistencia por WhatsApp</a>
+          <button id="btn-paypal-from-reg" class="btn" type="button" disabled>Pagar con PayPal (USD)</button>
+        </div>
+
+        <div id="google-linked-pill" class="notice-bar" style="margin-bottom:1rem;" hidden></div>
+
+        <!-- Formulario de Captura (Regular con NIP / Cortesía 1 Mes / Llavero NFC Pregrabado) -->
+        <form id="form-activation" class="form-grid">
+          <label class="field">
+            Nombre legal completo *
+            <input name="legal_full_name" type="text" required placeholder="Ej. María Fernanda López Ruiz">
+          </label>
+          <label class="field">
+            Alias comercial / artístico (opcional — oculta nombre legal)
+            <input name="public_alias" type="text" placeholder="Ej. Estudio Creativo Luna">
+          </label>
+          <label class="field">
+            Código país (E.164)
+            <input name="phone_country_code" type="text" value="52" maxlength="4">
+          </label>
+          <label class="field">
+            Teléfono WhatsApp / Contacto *
+            <input name="phone_number" type="tel" required placeholder="5512345678">
+          </label>
+          <label id="field-modality" class="field">
+            Modalidad
+            <select name="modality">
+              <option value="virtual">Tarjeta Virtual (365 días)</option>
+              <option value="nfc">Tarjeta NFC Física + Digital (365 días)</option>
+              <option value="web">Página Web / Mini Sitio Web (365 días)</option>
+              <option value="bundle_2x1_virtual">Paquete Integral 2x1 (Web 365d + Tarjeta Virtual 395d)</option>
+              <option value="bundle_2x1_nfc">Paquete Integral 2x1 (Web 365d + Tarjeta NFC 395d)</option>
+            </select>
+          </label>
+          <label id="field-nip" class="field">
+            NIP de Activación *
+            <input id="input-nip-code" name="nip_code" type="text" disabled placeholder="Ej. VIR-AB12CD34">
+          </label>
+
+          <!-- Campos extra para activación directa de Llavero NFC -->
+          <label id="field-kc-prof" class="field" hidden>
+            Profesión / Título (opcional)
+            <input name="profession_or_category" type="text" placeholder="Ej. Abogado, Arquitecto, Médico...">
+          </label>
+          <label id="field-kc-theme" class="field" hidden>
+            Tema Visual
+            <select name="theme">
+              <option value="corporativo">Corporativo</option>
+              <option value="minimalista">Minimalista</option>
+              <option value="creativo">Creativo</option>
+              <option value="ejecutivo">Ejecutivo</option>
+              <option value="industrial">Industrial</option>
+            </select>
+          </label>
+          <label id="field-kc-about" class="field" style="grid-column:1/-1;" hidden>
+            Acerca de ti / Servicios (opcional)
+            <textarea name="about_text" rows="3" placeholder="Describe brevemente tus servicios..."></textarea>
+          </label>
+
+          <div style="grid-column:1/-1;" class="row-wrap">
+            <button id="btn-submit-activation" class="btn btn-gold" type="submit" disabled>Aceptar y Activar</button>
+          </div>
+        </form>
+      </div>
+
+      <!-- Pestaña INICIAR SESIÓN -->
+      <div id="view-login" hidden>
+        <p style="color:#d4d4d8; margin-bottom:1rem;">
+          Si ya registraste tu Tarjeta Virtual, Página Web, Paquete 2x1, Tarjeta NFC o Llavero NFC, ingresa con tu cuenta de Gmail registrada para abrir tu Panel de Autogestión.
+        </p>
+        <a class="btn btn-gold" href="/auth/google/start?return_to=/panel">Iniciar sesión con Gmail (OAuth 2.0)</a>
+      </div>
+    </section>
+
+    <!-- Demos en vivo y Preguntas Frecuentes (FAQ) -->
+    <section id="demos-section" class="card" hidden>
+      <h2 class="card-title">Demos en Vivo</h2>
+      <div id="demos-list" class="row-wrap"></div>
+    </section>
+
+    <section class="card">
+      <h2 class="card-title">Preguntas Frecuentes (FAQ)</h2>
+      <div id="faq-list" style="display:flex; flex-direction:column; gap:0.7rem;"></div>
+    </section>
+
+    <!-- Redes Sociales Oficiales de la Plataforma (solo las configuradas) -->
+    <section id="platform-socials-box" class="card" hidden>
+      <h2 class="card-title">Redes Oficiales DIGITAL CARD</h2>
+      <div id="platform-socials-links" class="row-wrap"></div>
+    </section>
+
+    <!-- Banner publicitario Pie de Página 800x200 px (4:1) -->
+    <a id="banner-home-footer" class="ad-banner-slot" target="_blank" rel="noopener"></a>
+  </main>
+
+  <!-- Modal Dinámico (PayPal USD / Textos Legales) -->
+  <div id="modal-backdrop" class="modal-backdrop" hidden>
+    <div class="modal-card">
+      <div class="row-wrap" style="justify-content:space-between;">
+        <h3 id="modal-title" class="card-title" style="margin:0;"></h3>
+        <button id="modal-close" class="btn btn-sm" type="button">Cerrar ×</button>
+      </div>
+      <div id="modal-body"></div>
+    </div>
+  </div>
+
+  <div id="toast" class="toast" hidden></div>
+
+  <script src="/js/utils.js"></script>
+  <script src="/js/welcome.js"></script>
+</body>
+</html>

@@ -1,0 +1,44 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "digital-card-client",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-12-19",
+  "compatibility_flags": ["nodejs_compat"],
+  "observability": {
+    "enabled": true,
+    "logs": {
+      "enabled": true,
+      "head_sampling_rate": 1
+    },
+    "traces": {
+      "enabled": true,
+      "head_sampling_rate": 0.1
+    }
+  },
+  "assets": {
+    "directory": "./public",
+    "binding": "ASSETS",
+    "run_worker_first": true
+  },
+  "vars": {
+    "CLIENT_BASE_URL": "https://panel.digitalcard.waltermediastudio.com",
+    "PUBLIC_SITE_URL": "https://digitalcard.waltermediastudio.com",
+    "RED_CAMPAIGNS_URL": "https://red.waltermediastudio.com",
+    "SSO_COOKIE_DOMAIN": ".waltermediastudio.com",
+    "DEFAULT_TIMEZONE": "America/Mexico_City",
+    "LEGAL_VERSION": "2026.2-LFPDPPP-UNIFIED"
+  },
+  "d1_databases": [
+    {
+      "binding": "digital",
+      "database_name": "digital",
+      "database_id": "a436e506-f9ee-4a97-ae5a-5707e74a506e"
+    }
+  ],
+  "r2_buckets": [
+    {
+      "binding": "card",
+      "bucket_name": "card"
+    }
+  ]
+}
