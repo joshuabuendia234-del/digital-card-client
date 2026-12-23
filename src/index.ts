@@ -16,7 +16,6 @@ export default {
     const path = url.pathname;
 
     try {
-      // Google OAuth 2.0 (credenciales exclusivas desde secretos Cloudflare)
       if (path === "/auth/google/start" && request.method === "GET") {
         const returnTo = url.searchParams.get("return_to") || "/panel";
         return startClientGoogleOAuth(request, env, returnTo);
@@ -30,7 +29,6 @@ export default {
         return logoutClient(request, env);
       }
 
-      // Multimedia pública desde R2 (env.card)
       if (path.startsWith("/media/")) {
         const key = decodeURIComponent(path.slice("/media/".length));
         if (!key || key.includes("..") || key.startsWith("backups/")) {
@@ -45,22 +43,20 @@ export default {
         return applySecurityHeaders(new Response(obj.body, { status: 200, headers }));
       }
 
-      // APIs de Bienvenida, Tarifas MXN/USD PayPal, Verificación Cortesía y Llavero
+      // Redirigir /directorio en el subdominio de cliente hacia el módulo independiente público /directorio
+      if (path === "/directorio" || path === "/directorio/") {
+        return Response.redirect(`${env.PUBLIC_SITE_URL}/directorio${url.search}`, 302);
+      }
+
       if (path.startsWith("/api/welcome/")) {
         return handleWelcomeApi(request, env, url);
       }
 
-      // Flujos de activación (Registro NIP, Cortesía 1 mes 2x1, Claim Llavero NFC)
-      if (
-        path === "/api/client/register" ||
-        path === "/api/client/activate-courtesy" ||
-        path === "/api/client/claim-keychain"
-      ) {
+      if (path === "/api/client/register" || path === "/api/client/activate-courtesy") {
         const sessionUser = await getAuthenticatedClient(request, env);
         return handleRegistrationFlows(request, env, sessionUser, url);
       }
 
-      // API autenticada del Panel del Cliente
       if (path.startsWith("/api/client/")) {
         const sessionUser = await getAuthenticatedClient(request, env);
         if (!sessionUser) {
@@ -69,15 +65,14 @@ export default {
         return handleClientApi(request, env, sessionUser, url);
       }
 
-      // Rutas limpias SPA para Cortesía (/cortesia/:code) y Activación de Llavero (/activar-llavero/:token)
-      // Nota: pedir "/" a env.ASSETS evita el 307 automático de Cloudflare Pretty URLs sobre "/index.html"
-      if (path.startsWith("/cortesia/") || path.startsWith("/activar-llavero/")) {
+      // Ruta limpia SPA para Cortesía / Prueba Gratuita 40 días (/cortesia/:code)
+      if (path.startsWith("/cortesia/")) {
         const indexReq = new Request(new URL("/", url.origin), { method: "GET", headers: request.headers });
         const res = await env.ASSETS.fetch(indexReq);
         return applySecurityHeaders(res);
       }
 
-      // Ruta limpia del Panel de Autogestión (/panel) — env.ASSETS sirve public/panel.html directo en /panel sin 307
+      // Ruta limpia del Panel de Autogestión (/panel) sin 307
       if (path === "/panel" || path === "/panel/") {
         const panelReq = new Request(new URL("/panel", url.origin), { method: "GET", headers: request.headers });
         const res = await env.ASSETS.fetch(panelReq);

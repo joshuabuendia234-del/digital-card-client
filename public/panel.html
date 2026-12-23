@@ -16,37 +16,38 @@
       </div>
     </div>
     <nav class="row-wrap">
+      <a id="btn-panel-directory" class="btn btn-sm" href="https://digitalcard.waltermediastudio.com/directorio" target="_blank" rel="noopener">Directorio</a>
       <a id="btn-my-campaigns" class="btn btn-gold btn-sm" href="https://red.waltermediastudio.com" target="_blank" rel="noopener">Mis Campañas (SSO)</a>
-      <a id="btn-support-wa" class="btn btn-ok btn-sm" href="#" target="_blank" rel="noopener">Soporte WhatsApp</a>
+      <a id="btn-support-wa" class="btn btn-ok btn-sm" href="#" target="_blank" rel="noopener" hidden>Soporte WhatsApp</a>
       <a class="btn btn-danger btn-sm" href="/auth/logout">Cerrar sesión</a>
     </nav>
   </header>
 
   <main class="container">
     <div class="notice-bar">
-      <strong>Aviso de visualización pública:</strong> Toda sección editable sin información o sin fotografías permanecerá oculta automáticamente en tu vista pública (sin espacios vacíos ni títulos huérfanos). Los acuerdos y pagos con tus clientes se coordinan directamente vía WhatsApp (no se solicitan cuentas bancarias ni CLABE).
+      <strong>Aviso de visualización pública:</strong> Toda sección editable sin información o sin fotografías permanecerá oculta automáticamente en tu vista pública. Por privacidad y seguridad no se solicita ni muestra tu colonia. Tus pasarelas de pago propias (PayPal, Mercado Pago, Stripe) solo aparecen si guardas sus enlaces.
     </div>
 
     <!-- Navegación superior del Panel del Cliente -->
     <div class="tabs-bar">
-      <button id="nav-profiles" class="tab-btn active" type="button">Mis Servicios (Tarjetas / Página Web)</button>
+      <button id="nav-profiles" class="tab-btn active" type="button">Mis Servicios (Tarjeta Digital / Página Web / 2x1)</button>
       <button id="nav-renew" class="tab-btn" type="button">Renovación con NIP</button>
       <button id="nav-ads" class="tab-btn" type="button">Contrata tu anuncio (800×200)</button>
     </div>
 
-    <!-- Vista 1: Perfiles (con reordenamiento dinámico automático 2x1: 365/395 días) -->
+    <!-- Vista 1: Perfiles (con aviso Prueba Gratuita 40 días desde día 1 y reordenamiento 2x1 365/395d) -->
     <section id="section-profiles" style="display:flex; flex-direction:column; gap:1.25rem;"></section>
 
-    <!-- Vista 2: Renovación con NIP (Regular / Cortesía -> Regular / Llavero NFC) -->
+    <!-- Vista 2: Renovación con NIP -->
     <section id="section-renew" class="card" hidden>
       <h2 class="card-title">Renovar Vigencia con NIP</h2>
       <p style="color:#d4d4d8; margin-bottom:0.85rem;">
-        Ingresa un NIP válido (Tarjeta Virtual, Tarjeta NFC, Página Web, Paquete 2x1 o Renovación de Llavero NFC) para sumar 365 días (o 365 + 30 días extra en Paquete 2x1). Si renuevas anticipadamente, los días se acumulan sobre tu vencimiento actual.
+        Ingresa un NIP válido (Tarjeta Digital, Página Web o Paquete Integral 2x1) para sumar 365 días (o Web 365 + Tarjeta Digital 395 días en 2x1). Si renuevas anticipadamente, los días se acumulan sobre tu vencimiento actual.
       </p>
       <form id="form-renew-nip" class="row-wrap">
-        <input id="input-renew-nip" type="text" required placeholder="Ej. VIR-AB12CD34 o LLAV-XY89ZT12" style="max-width:320px;">
+        <input id="input-renew-nip" type="text" required placeholder="Ej. VIR-AB12CD34 o 2X1-XY89ZT12" style="max-width:320px;">
         <button class="btn btn-gold" type="submit">Aplicar NIP de Renovación</button>
-        <a id="btn-renew-wa" class="btn btn-ok" target="_blank" rel="noopener" href="#">Solicitar NIP por WhatsApp</a>
+        <a id="btn-renew-wa" class="btn btn-ok" target="_blank" rel="noopener" href="#" hidden>Solicitar NIP por WhatsApp</a>
       </form>
     </section>
 
@@ -56,7 +57,7 @@
       <p id="ads-terms-text" style="color:#d4d4d8; font-size:0.88rem; margin-bottom:0.85rem;"></p>
       <form id="form-ad-request" class="form-grid">
         <label class="field">
-          Espacio Publicitario (4 disponibles)
+          Espacio Publicitario
           <select name="slot_id" required>
             <option value="home_header">Página de Inicio — Cabecera (800×200)</option>
             <option value="home_footer">Página de Inicio — Pie de página (800×200)</option>
@@ -96,7 +97,7 @@
     </section>
   </main>
 
-  <!-- Modal Dinámico (Confirmación borrado logotipo / Alerta Soft-Delete / Vista Previa Móvil) -->
+  <!-- Modal Dinámico -->
   <div id="modal-backdrop" class="modal-backdrop" hidden>
     <div class="modal-card">
       <div class="row-wrap" style="justify-content:space-between;">

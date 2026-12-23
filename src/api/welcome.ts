@@ -43,6 +43,17 @@ export async function handleWelcomeApi(request: Request, env: Env, url: URL): Pr
           };
     }
 
+    const socials = safeJsonParse<Record<string, string>>(map.platform_socials_json, {});
+    const waActive = Boolean(socials.whatsapp && String(socials.whatsapp).replace(/\D/g, "").length >= 7);
+
+    // Visibilidad condicional estricta: solo reportar activas las pasarelas configuradas y habilitadas en Admin
+    const activeMethods = {
+      whatsapp: waActive,
+      paypal: Boolean(gateways.paypal_active && gateways.paypal_me_handle),
+      mercadopago: Boolean(gateways.mercadopago_enabled && gateways.mercadopago_link),
+      stripe: Boolean(gateways.stripe_enabled && gateways.stripe_link),
+    };
+
     return jsonResponse({
       authenticated: Boolean(sessionUser),
       user: sessionUser,
@@ -53,7 +64,8 @@ export async function handleWelcomeApi(request: Request, env: Env, url: URL): Pr
       default_courtesy_code: map.default_courtesy_code || "CORTESIA-2X1-MES",
       prices,
       gateways,
-      socials: safeJsonParse(map.platform_socials_json, {}),
+      active_methods: activeMethods,
+      socials,
       legal_texts: safeJsonParse(map.legal_texts_json, {}),
       faq: safeJsonParse(map.faq_json, []),
       demos: safeJsonParse(map.demos_json, []),
@@ -61,23 +73,7 @@ export async function handleWelcomeApi(request: Request, env: Env, url: URL): Pr
     });
   }
 
-  // Verificar estado de un llavero pregrabado antes de iniciar registro
-  const kcCheck = path.match(/^\/api\/welcome\/keychain\/([^/]+)$/);
-  if (kcCheck && method === "GET") {
-    const token = sanitizePlainText(kcCheck[1], 64);
-    const kc = await env.digital
-      .prepare("SELECT token, status, profile_id FROM nfc_keychains WHERE token = ?")
-      .bind(token)
-      .first<{ token: string; status: string; profile_id: string | null }>();
-    if (!kc) return jsonResponse({ error: "Llavero NFC no encontrado." }, 404);
-    return jsonResponse({
-      token: kc.token,
-      status: kc.status,
-      public_url: `${env.PUBLIC_SITE_URL}/llavero/${kc.token}`,
-    });
-  }
-
-  // Verificar código de invitación de cortesía 1 mes 2x1
+  // Verificar código de invitación de cortesía / prueba gratuita de 40 días
   const cortCheck = path.match(/^\/api\/welcome\/courtesy\/([^/]+)$/);
   if (cortCheck && method === "GET") {
     const code = sanitizePlainText(cortCheck[1], 64);
@@ -86,12 +82,12 @@ export async function handleWelcomeApi(request: Request, env: Env, url: URL): Pr
       .bind(code)
       .first<Record<string, unknown>>();
     if (!inv || inv.status !== "active") {
-      return jsonResponse({ error: "Invitación de cortesía no válida o inactiva." }, 404);
+      return jsonResponse({ error: "Invitación de prueba gratuita no válida o inactiva." }, 404);
     }
-    return jsonResponse({ invite: inv });
+    return jsonResponse({ invite: { ...inv, days_valid: Number(inv.days_valid || 40) } });
   }
 
-  // Modal "Precios Internacionales (PayPal)" — requiere las 4 casillas legales marcadas
+  // Enlace PayPal — requiere las 4 casillas legales marcadas y PayPal activo
   if (path === "/api/welcome/paypal-link" && method === "POST") {
     const body = (await request.json()) as {
       modality: Modality;

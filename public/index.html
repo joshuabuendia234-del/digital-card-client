@@ -12,9 +12,12 @@
       <img id="official-logo" class="brand-logo" alt="Logotipo DIGITAL CARD" hidden>
       <span class="gold-title">DIGITAL CARD</span>
     </div>
-    <nav class="row-wrap">
-      <a id="link-directory" class="btn btn-sm" href="https://digitalcard.waltermediastudio.com/directorio">Directorio Público</a>
-      <button id="btn-paypal-modal" class="btn btn-gold btn-sm" type="button">Precios Internacionales (PayPal)</button>
+    <!-- Barra de navegación superior principal: Tarjeta Digital, 2x1, Página Web y Directorio -->
+    <nav class="row-wrap" aria-label="Navegación principal">
+      <a class="btn btn-sm" href="#plan-virtual">Tarjeta Digital</a>
+      <a class="btn btn-sm" href="#plan-2x1">2x1</a>
+      <a class="btn btn-sm" href="#plan-web">Página Web</a>
+      <a id="link-directory" class="btn btn-gold btn-sm" href="https://digitalcard.waltermediastudio.com/directorio">Directorio</a>
       <a id="btn-go-panel" class="btn btn-ok btn-sm" href="/panel" hidden>Ir a Mi Panel</a>
     </nav>
   </header>
@@ -23,14 +26,14 @@
     <!-- Banner publicitario Cabecera 800x200 px (4:1) -->
     <a id="banner-home-header" class="ad-banner-slot" target="_blank" rel="noopener"></a>
 
-    <!-- Contexto especial (Cortesía 1 Mes o Llavero NFC Pregrabado) -->
+    <!-- Contexto especial (Prueba Gratuita 40 días) -->
     <section id="special-flow-banner" class="notice-bar" hidden></section>
 
-    <!-- Tarifas administrables en MXN -->
+    <!-- Tarifas administrables en MXN (solo Enlace y QR — sin NFC ni Llaveros) -->
     <section class="card">
       <div class="row-wrap" style="justify-content:space-between; margin-bottom:0.8rem;">
-        <h1 class="card-title" style="margin:0;">Planes Anuales (MXN) — Infraestructura Cloudflare Edge &amp; NFC</h1>
-        <small style="color:#a1a1aa;">Pasarela activa: PayPal (USD/MXN) · Próximamente: Mercado Pago y Stripe</small>
+        <h1 class="card-title" style="margin:0;">Planes Anuales (MXN) — Enlaces Limpios y Códigos QR Permanentes</h1>
+        <small style="color:#a1a1aa;">Prueba gratuita de 40 días sin costo disponible en todas las modalidades</small>
       </div>
       <div id="prices-grid" class="grid-cards"></div>
     </section>
@@ -44,44 +47,11 @@
 
       <!-- Pestaña REGISTRO -->
       <div id="view-register">
-        <!-- 4 Casillas Legales Obligatorias antes de habilitar registro, pago, WhatsApp o NIP -->
-        <div class="legal-box" style="margin-bottom:1rem;">
-          <strong style="color:#d4af37;">Aceptación Legal Obligatoria (4 Casillas Requeridas)</strong>
-          <small style="color:#a1a1aa;">
-            Debes marcar las 4 casillas antes de habilitar el botón de registro, pago con PayPal, WhatsApp oficial o ingreso de NIP. Si no concluyes el proceso, no se genera ningún cargo ni registro en D1.
-          </small>
-          <label class="legal-item">
-            <input id="chk-terms" type="checkbox">
-            <span>1) Acepto los <strong>Términos de Servicio y Condiciones de Suscripción</strong>. <button id="btn-read-terms" class="btn btn-sm" type="button">Leer</button></span>
-          </label>
-          <label class="legal-item">
-            <input id="chk-retention" type="checkbox">
-            <span>2) Acepto la <strong>Política de Retención y Respaldo</strong> (copia privada soft-delete y huella de 120 días). <button id="btn-read-retention" class="btn btn-sm" type="button">Leer</button></span>
-          </label>
-          <label class="legal-item">
-            <input id="chk-privacy" type="checkbox">
-            <span>3) Acepto el <strong>Aviso de Privacidad (LFPDPPP de México)</strong>. <button id="btn-read-privacy" class="btn btn-sm" type="button">Leer</button></span>
-          </label>
-          <label class="legal-item">
-            <input id="chk-lawful" type="checkbox">
-            <span>4) Acepto la declaración de <strong>Uso Lícito y Deslinde Total de Responsabilidad</strong> a favor de Walter Media Studio y DIGITAL CARD (asumiendo responsabilidad exclusiva por contenidos, enlaces y productos publicados). <button id="btn-read-lawful" class="btn btn-sm" type="button">Leer</button></span>
-          </label>
-        </div>
-
-        <!-- Paso 1: Vincular cuenta Gmail inmutable vía Google OAuth 2.0 -->
-        <div id="oauth-step-box" class="row-wrap" style="margin-bottom:1rem;">
-          <a id="btn-google-register" class="btn btn-gold" aria-disabled="true" href="/auth/google/start?return_to=/?tab=register">1. Vincular cuenta Gmail (Google OAuth 2.0)</a>
-          <a id="btn-wa-official" class="btn btn-ok" aria-disabled="true" target="_blank" rel="noopener" href="#">Solicitar NIP / Asistencia por WhatsApp</a>
-          <button id="btn-paypal-from-reg" class="btn" type="button" disabled>Pagar con PayPal (USD)</button>
-        </div>
-
-        <div id="google-linked-pill" class="notice-bar" style="margin-bottom:1rem;" hidden></div>
-
-        <!-- Formulario de Captura (Regular con NIP / Cortesía 1 Mes / Llavero NFC Pregrabado) -->
+        <!-- Paso 1: Formulario de captura de datos del usuario -->
         <form id="form-activation" class="form-grid">
           <label class="field">
             Nombre legal completo *
-            <input name="legal_full_name" type="text" required placeholder="Ej. María Fernanda López Ruiz">
+            <input id="reg-legal-name" name="legal_full_name" type="text" required placeholder="Ej. María Fernanda López Ruiz">
           </label>
           <label class="field">
             Alias comercial / artístico (opcional — oculta nombre legal)
@@ -93,16 +63,14 @@
           </label>
           <label class="field">
             Teléfono WhatsApp / Contacto *
-            <input name="phone_number" type="tel" required placeholder="5512345678">
+            <input id="reg-phone" name="phone_number" type="tel" required placeholder="5512345678">
           </label>
           <label id="field-modality" class="field">
             Modalidad
-            <select name="modality">
-              <option value="virtual">Tarjeta Virtual (365 días)</option>
-              <option value="nfc">Tarjeta NFC Física + Digital (365 días)</option>
+            <select id="reg-modality" name="modality">
+              <option value="virtual">Tarjeta Virtual (365 días — Enlace y QR)</option>
               <option value="web">Página Web / Mini Sitio Web (365 días)</option>
               <option value="bundle_2x1_virtual">Paquete Integral 2x1 (Web 365d + Tarjeta Virtual 395d)</option>
-              <option value="bundle_2x1_nfc">Paquete Integral 2x1 (Web 365d + Tarjeta NFC 395d)</option>
             </select>
           </label>
           <label id="field-nip" class="field">
@@ -110,28 +78,42 @@
             <input id="input-nip-code" name="nip_code" type="text" disabled placeholder="Ej. VIR-AB12CD34">
           </label>
 
-          <!-- Campos extra para activación directa de Llavero NFC -->
-          <label id="field-kc-prof" class="field" hidden>
-            Profesión / Título (opcional)
-            <input name="profession_or_category" type="text" placeholder="Ej. Abogado, Arquitecto, Médico...">
-          </label>
-          <label id="field-kc-theme" class="field" hidden>
-            Tema Visual
-            <select name="theme">
-              <option value="corporativo">Corporativo</option>
-              <option value="minimalista">Minimalista</option>
-              <option value="creativo">Creativo</option>
-              <option value="ejecutivo">Ejecutivo</option>
-              <option value="industrial">Industrial</option>
-            </select>
-          </label>
-          <label id="field-kc-about" class="field" style="grid-column:1/-1;" hidden>
-            Acerca de ti / Servicios (opcional)
-            <textarea name="about_text" rows="3" placeholder="Describe brevemente tus servicios..."></textarea>
-          </label>
+          <!-- 4 Casillas Legales Obligatorias -->
+          <div class="legal-box" style="grid-column:1/-1;">
+            <strong style="color:#d4af37;">Aceptación Legal Obligatoria (4 Casillas Requeridas)</strong>
+            <small style="color:#a1a1aa;">
+              Completa tus datos y marca las 4 casillas obligatorias para habilitar tu registro, NIP y los métodos de contacto/pago activos. Si no concluyes el proceso, no se genera ningún cargo ni registro en D1.
+            </small>
+            <label class="legal-item">
+              <input id="chk-terms" type="checkbox">
+              <span>1) Acepto los <strong>Términos de Servicio y Condiciones de Suscripción</strong>. <button id="btn-read-terms" class="btn btn-sm" type="button">Leer</button></span>
+            </label>
+            <label class="legal-item">
+              <input id="chk-retention" type="checkbox">
+              <span>2) Acepto la <strong>Política de Retención y Respaldo</strong> (copia privada soft-delete y huella de 120 días). <button id="btn-read-retention" class="btn btn-sm" type="button">Leer</button></span>
+            </label>
+            <label class="legal-item">
+              <input id="chk-privacy" type="checkbox">
+              <span>3) Acepto el <strong>Aviso de Privacidad (LFPDPPP de México)</strong>. <button id="btn-read-privacy" class="btn btn-sm" type="button">Leer</button></span>
+            </label>
+            <label class="legal-item">
+              <input id="chk-lawful" type="checkbox">
+              <span>4) Acepto la declaración de <strong>Uso Lícito y Deslinde Total de Responsabilidad</strong> a favor de Walter Media Studio y DIGITAL CARD. <button id="btn-read-lawful" class="btn btn-sm" type="button">Leer</button></span>
+            </label>
+          </div>
 
+          <!-- Vinculación Gmail + Métodos de Pago/WhatsApp visibles SOLO cuando datos + 4 casillas estén listos Y configurados en Admin -->
           <div style="grid-column:1/-1;" class="row-wrap">
-            <button id="btn-submit-activation" class="btn btn-gold" type="submit" disabled>Aceptar y Activar</button>
+            <a id="btn-google-register" class="btn btn-gold" aria-disabled="true" href="/auth/google/start?return_to=/?tab=register">1. Vincular cuenta Gmail (Google OAuth 2.0)</a>
+            <button id="btn-submit-activation" class="btn btn-gold" type="submit" disabled>2. Aceptar y Activar</button>
+          </div>
+
+          <div id="google-linked-pill" class="notice-bar" style="grid-column:1/-1;" hidden></div>
+
+          <!-- Contenedor condicional de métodos de pago y WhatsApp (oculto por defecto hasta completar datos + 4 casillas) -->
+          <div id="conditional-payment-methods" class="card" style="grid-column:1/-1; background:#0a0a0d;" hidden>
+            <strong style="color:#d4af37; display:block; margin-bottom:0.5rem;">Métodos de Pago y Contacto Activos</strong>
+            <div id="conditional-payment-buttons" class="row-wrap"></div>
           </div>
         </form>
       </div>
@@ -139,7 +121,7 @@
       <!-- Pestaña INICIAR SESIÓN -->
       <div id="view-login" hidden>
         <p style="color:#d4d4d8; margin-bottom:1rem;">
-          Si ya registraste tu Tarjeta Virtual, Página Web, Paquete 2x1, Tarjeta NFC o Llavero NFC, ingresa con tu cuenta de Gmail registrada para abrir tu Panel de Autogestión.
+          Si ya registraste tu Tarjeta Virtual, Página Web o Paquete Integral 2x1, ingresa con tu cuenta de Gmail registrada para abrir tu Panel de Autogestión.
         </p>
         <a class="btn btn-gold" href="/auth/google/start?return_to=/panel">Iniciar sesión con Gmail (OAuth 2.0)</a>
       </div>
@@ -156,7 +138,7 @@
       <div id="faq-list" style="display:flex; flex-direction:column; gap:0.7rem;"></div>
     </section>
 
-    <!-- Redes Sociales Oficiales de la Plataforma (solo las configuradas) -->
+    <!-- Redes Sociales Oficiales (ocultando WhatsApp si no está configurado y cualquier red vacía) -->
     <section id="platform-socials-box" class="card" hidden>
       <h2 class="card-title">Redes Oficiales DIGITAL CARD</h2>
       <div id="platform-socials-links" class="row-wrap"></div>
@@ -166,7 +148,7 @@
     <a id="banner-home-footer" class="ad-banner-slot" target="_blank" rel="noopener"></a>
   </main>
 
-  <!-- Modal Dinámico (PayPal USD / Textos Legales) -->
+  <!-- Modal Dinámico -->
   <div id="modal-backdrop" class="modal-backdrop" hidden>
     <div class="modal-card">
       <div class="row-wrap" style="justify-content:space-between;">

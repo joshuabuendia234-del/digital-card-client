@@ -4,10 +4,6 @@ import { nowIso, safeJsonParse } from "./utils";
 export const DEFAULT_PRICES: PlatformPrices = {
   virtual_mxn: 70,
   virtual_usd: 5,
-  nfc_mxn: 250,
-  nfc_usd: 15,
-  llavero_mxn: 150,
-  llavero_usd: 9,
   web_mxn: 150,
   web_usd: 10,
   bundle_2x1_mxn: 100,
@@ -18,14 +14,16 @@ export const DEFAULT_PRICES: PlatformPrices = {
 };
 
 export const DEFAULT_GATEWAYS: PaymentGatewayConfig = {
-  paypal_active: true,
-  paypal_me_handle: "waltermediastudio",
-  paypal_business_email: "pagos@waltermediastudio.com",
+  paypal_active: false,
+  paypal_me_handle: "",
+  paypal_business_email: "",
   paypal_currency_note:
     "Los pagos internacionales se procesan en USD a través de PayPal. La conversión desde tu moneda local es aplicada automáticamente por PayPal o tu banco emisor.",
   mercadopago_enabled: false,
+  mercadopago_link: "",
   mercadopago_status: "future_ready",
   stripe_enabled: false,
+  stripe_link: "",
   stripe_status: "future_ready",
 };
 
@@ -45,22 +43,16 @@ export function resolvePriceForModality(prices: PlatformPrices, modality: Modali
   switch (modality) {
     case "virtual":
       return { mxn: prices.virtual_mxn, usd: prices.virtual_usd, label: "Tarjeta Virtual (365 días)" };
-    case "nfc":
-      return { mxn: prices.nfc_mxn, usd: prices.nfc_usd, label: "Tarjeta NFC Física + Digital (365 días)" };
-    case "llavero":
-    case "llavero_renewal":
-      return { mxn: prices.llavero_mxn, usd: prices.llavero_usd, label: "Llavero NFC (365 días)" };
     case "web":
       return { mxn: prices.web_mxn, usd: prices.web_usd, label: "Página Web / Mini Sitio Web (365 días)" };
     case "bundle_2x1_virtual":
-    case "bundle_2x1_nfc":
       return {
         mxn: prices.bundle_2x1_mxn,
         usd: prices.bundle_2x1_usd,
-        label: "Paquete Integral 2x1 (Página Web 365d + Tarjeta 395d)",
+        label: "Paquete Integral 2x1 (Página Web 365d + Tarjeta Virtual 395d)",
       };
     default:
-      return { mxn: 0, usd: 0, label: "Cortesía Gratuita 30 días" };
+      return { mxn: 0, usd: 0, label: "Prueba Gratuita 40 días" };
   }
 }
 
@@ -71,9 +63,12 @@ export async function generatePayPalEmailLink(
 ): Promise<{ payment_url: string; amount_usd: number; amount_mxn: number; email_sent: boolean; note: string }> {
   const prices = await getPlatformPrices(env.digital);
   const cfg = await getGatewayConfig(env.digital);
+  if (!cfg.paypal_active || !cfg.paypal_me_handle) {
+    throw new Error("PayPal no está habilitado actualmente en la plataforma.");
+  }
   const info = resolvePriceForModality(prices, modality);
 
-  const handle = (cfg.paypal_me_handle || "waltermediastudio").replace(/[^a-zA-Z0-9._-]/g, "");
+  const handle = cfg.paypal_me_handle.replace(/[^a-zA-Z0-9._-]/g, "");
   const paymentUrl = `https://www.paypal.com/paypalme/${handle}/${info.usd.toFixed(2)}USD`;
 
   await env.digital
