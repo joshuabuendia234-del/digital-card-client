@@ -49,16 +49,14 @@
     const payGateBox = document.getElementById("conditional-payment-methods");
     const payButtons = document.getElementById("conditional-payment-buttons");
 
-    const googleLinked = Boolean(CFG && (CFG.pending_google || CFG.authenticated));
-
-    // Mantener ambos botones siempre visibles (Vincular cuenta Gmail y Aceptar y Activar)
+    // Mantener ambos botones siempre visibles y habilitarlos inmediatamente al marcar las 4 casillas legales
     googleBtn.hidden = false;
     submitBtn.hidden = false;
 
     if (legalOk) {
       googleBtn.removeAttribute("aria-disabled");
       nipInput.disabled = false;
-      submitBtn.disabled = !googleLinked;
+      submitBtn.disabled = false;
     } else {
       googleBtn.setAttribute("aria-disabled", "true");
       nipInput.disabled = true;
@@ -346,6 +344,16 @@
     form.addEventListener("submit", async (ev) => {
       ev.preventDefault();
       if (!allLegalChecked()) return toast("Debes marcar las 4 casillas legales obligatorias.");
+      const googleLinked = Boolean(CFG && (CFG.pending_google || CFG.authenticated));
+      if (!googleLinked) {
+        try {
+          const fdDraft = new FormData(form);
+          sessionStorage.setItem("dc_reg_draft", JSON.stringify(Object.fromEntries(fdDraft.entries())));
+        } catch {}
+        const oauthHref = document.getElementById("btn-google-register")?.href || "/auth/google/start?return_to=/?tab=register";
+        window.location.href = oauthHref;
+        return;
+      }
       const fd = new FormData(form);
       const payload = Object.fromEntries(fd.entries());
       payload.legal = getLegalChecks();
