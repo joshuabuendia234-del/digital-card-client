@@ -142,7 +142,7 @@ window.DCPortal = (() => {
       container.appendChild(
         el("div", { style: "text-align:center; padding:0.5rem;" }, [
           el("div", { className: "gold-title", style: "font-size:clamp(1rem,2vw,1.5rem);", text: "DIGITAL CARD" }),
-          el("small", { style: "color:#d4d4d8;", text: "Tarjetas Virtuales, Páginas Web, Paquete 2x1 y Tarjetas NFC — Espacios 800×200" }),
+          el("small", { style: "color:#d4d4d8;", text: "Tarjetas Virtuales, Páginas Web y Paquete Integral 2x1 — Espacios 800×200" }),
         ])
       );
     }
