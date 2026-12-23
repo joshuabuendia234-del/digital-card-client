@@ -16,6 +16,7 @@
   };
 
   let DATA = null;
+  const ACCEPTED_QR_PROFILES = new Set();
 
   function openModal(title, nodes) {
     document.getElementById("modal-title").textContent = title;
@@ -146,17 +147,7 @@
         ]),
         el("small", {
           style: "color:#a1a1aa;",
-          text: `Enlace permanente: ${profile.public_url} | Vence: ${profile.expires_at ? new Date(profile.expires_at).toLocaleDateString("es-MX") : "—"}`,
-        }),
-      ]),
-      el("div", { className: "row-wrap" }, [
-        el("a", { className: "btn btn-sm", href: profile.public_url, target: "_blank", rel: "noopener", text: "Abrir Vista Pública" }),
-        el("a", { className: "btn btn-sm", href: profile.qr_svg_url, download: `qr-${profile.slug}.svg`, text: "QR SVG" }),
-        el("button", {
-          className: "btn btn-sm",
-          type: "button",
-          text: "QR PNG",
-          onClick: () => downloadQrPng(profile.qr_svg_url, `qr-${profile.slug}.png`),
+          text: `Vence: ${profile.expires_at ? new Date(profile.expires_at).toLocaleDateString("es-MX") : "—"}`,
         }),
       ]),
     ]);
@@ -472,7 +463,7 @@
     Object.values(panels).forEach((p) => form.appendChild(p));
     form.appendChild(
       el("div", { style: "margin-top:1rem;", className: "row-wrap" }, [
-        el("button", { className: "btn btn-gold", type: "submit", text: "Guardar" }),
+        el("button", { className: "btn btn-gold", type: "submit", text: "Aceptar y Guardar" }),
       ])
     );
 
@@ -545,17 +536,79 @@
 
       try {
         const res = await api(`/api/client/profiles/${profile.id}`, { method: "PUT", json: payload });
-        toast("Cambios guardados y publicados al instante.");
+        ACCEPTED_QR_PROFILES.add(profile.id);
+        toast("¡Listo! Tu enlace permanente y código QR aparecieron en la parte inferior.");
         if (res.soft_delete_notice) {
           openModal("Respaldo Legal y Auditoría (Soft-Delete)", el("p", { text: res.soft_delete_notice }));
         }
         await loadDashboard();
+        document.getElementById(`qr-result-${profile.id}`)?.scrollIntoView({ behavior: "smooth", block: "center" });
       } catch (e) {
         toast(e.message);
       }
     });
 
     card.appendChild(form);
+
+    // Bloque inferior de Enlace y Código QR: aparece abajo en todos los paquetes al hacer clic en "Aceptar y Guardar"
+    const qrResultCard = el(
+      "div",
+      {
+        id: `qr-result-${profile.id}`,
+        className: "card",
+        style: "margin-top:1.1rem; background:#0a0a0d; border-color:#d4af37;",
+        hidden: !ACCEPTED_QR_PROFILES.has(profile.id),
+      },
+      [
+        el("h3", { className: "card-title", text: `Tu Enlace y Código QR (${typeLabel})` }),
+        el("div", { className: "row-wrap", style: "gap:1rem; align-items:center;" }, [
+          el("img", {
+            src: profile.qr_svg_url,
+            alt: `Código QR ${profile.slug}`,
+            style: "width:150px; height:150px; background:#ffffff; padding:8px; border-radius:10px;",
+          }),
+          el("div", { style: "display:flex; flex-direction:column; gap:0.6rem; flex:1; min-width:220px;" }, [
+            el("code", { style: "color:#f8e28c; word-break:break-all;", text: profile.public_url }),
+            el("div", { className: "row-wrap" }, [
+              el("a", {
+                className: "btn btn-gold btn-sm",
+                href: profile.public_url,
+                target: "_blank",
+                rel: "noopener noreferrer",
+                text: "Abrir Vista Pública",
+              }),
+              el("button", {
+                className: "btn btn-sm",
+                type: "button",
+                text: "Copiar enlace",
+                onClick: async () => {
+                  try {
+                    await navigator.clipboard.writeText(profile.public_url);
+                    toast("Enlace copiado al portapapeles.");
+                  } catch {
+                    toast(profile.public_url);
+                  }
+                },
+              }),
+              el("a", {
+                className: "btn btn-sm",
+                href: profile.qr_svg_url,
+                download: `qr-${profile.slug}.svg`,
+                text: "Descargar QR SVG",
+              }),
+              el("button", {
+                className: "btn btn-sm",
+                type: "button",
+                text: "Descargar QR PNG",
+                onClick: () => downloadQrPng(profile.qr_svg_url, `qr-${profile.slug}.png`),
+              }),
+            ]),
+          ]),
+        ]),
+      ]
+    );
+    card.appendChild(qrResultCard);
+
     return card;
   }
 
