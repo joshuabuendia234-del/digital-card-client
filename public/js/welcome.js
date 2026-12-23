@@ -51,10 +51,9 @@
 
     const googleLinked = Boolean(CFG && (CFG.pending_google || CFG.authenticated));
 
-    // Mostrar un solo botón a la vez para evitar confusión:
-    // Antes de volver de Google -> solo "Continuar con Gmail"; después -> solo "Aceptar y Activar"
-    googleBtn.hidden = googleLinked;
-    submitBtn.hidden = !googleLinked;
+    // Mantener ambos botones siempre visibles (Vincular cuenta Gmail y Aceptar y Activar)
+    googleBtn.hidden = false;
+    submitBtn.hidden = false;
 
     if (legalOk) {
       googleBtn.removeAttribute("aria-disabled");
