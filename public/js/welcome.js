@@ -49,10 +49,17 @@
     const payGateBox = document.getElementById("conditional-payment-methods");
     const payButtons = document.getElementById("conditional-payment-buttons");
 
+    const googleLinked = Boolean(CFG && (CFG.pending_google || CFG.authenticated));
+
+    // Mostrar un solo botón a la vez para evitar confusión:
+    // Antes de volver de Google -> solo "Continuar con Gmail"; después -> solo "Aceptar y Activar"
+    googleBtn.hidden = googleLinked;
+    submitBtn.hidden = !googleLinked;
+
     if (legalOk) {
       googleBtn.removeAttribute("aria-disabled");
       nipInput.disabled = false;
-      submitBtn.disabled = !(CFG && (CFG.pending_google || CFG.authenticated));
+      submitBtn.disabled = !googleLinked;
     } else {
       googleBtn.setAttribute("aria-disabled", "true");
       nipInput.disabled = true;
@@ -320,6 +327,23 @@
 
   function bindActivationForm() {
     const form = document.getElementById("form-activation");
+    // Guardar borrador temporal en sessionStorage al ir a Google OAuth para no perder los datos escritos
+    document.getElementById("btn-google-register")?.addEventListener("click", () => {
+      try {
+        const fd = new FormData(form);
+        sessionStorage.setItem("dc_reg_draft", JSON.stringify(Object.fromEntries(fd.entries())));
+      } catch {}
+    });
+    // Restaurar borrador temporal al regresar de Google OAuth
+    try {
+      const saved = JSON.parse(sessionStorage.getItem("dc_reg_draft") || "null");
+      if (saved && typeof saved === "object") {
+        for (const [k, v] of Object.entries(saved)) {
+          if (form.elements[k] && v) form.elements[k].value = String(v);
+        }
+      }
+    } catch {}
+
     form.addEventListener("submit", async (ev) => {
       ev.preventDefault();
       if (!allLegalChecked()) return toast("Debes marcar las 4 casillas legales obligatorias.");
@@ -328,6 +352,7 @@
       payload.legal = getLegalChecks();
 
       try {
+        try { sessionStorage.removeItem("dc_reg_draft"); } catch {}
         if (FLOW_MODE === "courtesy") {
           payload.invite_code = FLOW_TOKEN;
           const res = await api("/api/client/activate-courtesy", { method: "POST", json: payload });

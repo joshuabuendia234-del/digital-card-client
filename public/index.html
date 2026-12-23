@@ -102,10 +102,10 @@
             </label>
           </div>
 
-          <!-- Vinculación Gmail + Métodos de Pago/WhatsApp visibles SOLO cuando datos + 4 casillas estén listos Y configurados en Admin -->
+          <!-- Flujo en 1 solo botón visible a la vez: primero Vincular Gmail, al regresar solo Aceptar y Activar -->
           <div style="grid-column:1/-1;" class="row-wrap">
-            <a id="btn-google-register" class="btn btn-gold" aria-disabled="true" href="/auth/google/start?return_to=/?tab=register">1. Vincular cuenta Gmail (Google OAuth 2.0)</a>
-            <button id="btn-submit-activation" class="btn btn-gold" type="submit" disabled>2. Aceptar y Activar</button>
+            <a id="btn-google-register" class="btn btn-gold" aria-disabled="true" href="/auth/google/start?return_to=/?tab=register">Continuar con Gmail (Vincular cuenta)</a>
+            <button id="btn-submit-activation" class="btn btn-gold" type="submit" disabled hidden>Aceptar y Activar</button>
           </div>
 
           <div id="google-linked-pill" class="notice-bar" style="grid-column:1/-1;" hidden></div>
