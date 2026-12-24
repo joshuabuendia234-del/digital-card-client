@@ -5,6 +5,7 @@ import {
   getPendingGoogleIdentity,
 } from "../lib/auth";
 import { generateQrSvg } from "../lib/qr";
+import { getPlatformPrices } from "../lib/payments";
 import {
   applySecurityHeaders,
   computeDeviceHash,
@@ -370,6 +371,78 @@ export async function handleRegistrationFlows(
   return jsonResponse({ error: "Ruta de registro no encontrada." }, 404);
 }
 
+const DAY_MS = 24 * 60 * 60 * 1000;
+const TRIAL_DAYS = 40;
+const PROMO_DISCOUNT_DAYS = 5; // Ventana promocional de 120 horas
+
+function formatWaE164(rawDigits: string): string {
+  const d = String(rawDigits || "").replace(/\D/g, "");
+  if (d.length === 10) return `52${d}`;
+  return d;
+}
+
+async function evaluatePromo5dDiscount(
+  env: Env,
+  user: ClientSessionUser,
+  officialWaRaw: string
+): Promise<{
+  enabled: boolean;
+  eligible: boolean;
+  discount_percent: number;
+  fecha_registro: string;
+  vencimiento_prueba: string;
+  vencimiento_descuento: string;
+  remaining_ms: number;
+  whatsapp_url: string | null;
+  reason: string;
+}> {
+  const [prices, claimRow] = await Promise.all([
+    getPlatformPrices(env.digital),
+    env.digital
+      .prepare("SELECT created_at FROM courtesy_claims WHERE user_id = ? ORDER BY created_at ASC LIMIT 1")
+      .bind(user.id)
+      .first<{ created_at: string }>(),
+  ]);
+
+  // Fuente única de verdad en Cloudflare D1 (env.digital): fecha_registro
+  const fechaRegistroIso = claimRow?.created_at || user.created_at || nowIso();
+  const parsedRegMs = Date.parse(fechaRegistroIso);
+  const regMs = Number.isFinite(parsedRegMs) ? parsedRegMs : Date.now();
+  const vencimientoPruebaIso = new Date(regMs + TRIAL_DAYS * DAY_MS).toISOString();
+  const vencimientoDescuentoMs = regMs + PROMO_DISCOUNT_DAYS * DAY_MS;
+  const vencimientoDescuentoIso = new Date(vencimientoDescuentoMs).toISOString();
+
+  const nowMs = Date.now();
+  const remainingMs = Math.max(0, vencimientoDescuentoMs - nowMs);
+  const enabled = prices.promo_5d_discount_20_enabled !== false;
+  const isOnFreeTrial = Number(user.is_courtesy) === 1;
+  const eligible = enabled && isOnFreeTrial && nowMs < vencimientoDescuentoMs;
+
+  let reason = "active";
+  if (!enabled) reason = "disabled_by_admin";
+  else if (!isOnFreeTrial) reason = "not_in_free_trial";
+  else if (nowMs >= vencimientoDescuentoMs) reason = "expired_5_days";
+
+  const waE164 = formatWaE164(officialWaRaw);
+  const prefilledText = `Hola, estoy en mi prueba gratuita de 40 días en Digital Card y quiero contratar un paquete 2x1 antes de los primeros 5 días para aprovechar mi 20% de descuento. Mi correo registrado es: ${user.email}`;
+  const whatsappUrl =
+    eligible && waE164.length >= 7
+      ? `https://wa.me/${waE164}?text=${encodeURIComponent(prefilledText)}`
+      : null;
+
+  return {
+    enabled,
+    eligible,
+    discount_percent: 20,
+    fecha_registro: fechaRegistroIso,
+    vencimiento_prueba: vencimientoPruebaIso,
+    vencimiento_descuento: vencimientoDescuentoIso,
+    remaining_ms: eligible ? remainingMs : 0,
+    whatsapp_url: whatsappUrl,
+    reason,
+  };
+}
+
 /**
  * API autenticada de Autogestión del Cliente (/api/client/*)
  */
@@ -432,7 +505,11 @@ export async function handleClientApi(
       const sMap: Record<string, string> = {};
       for (const r of settingsRows.results || []) sMap[r.key] = r.value;
       const platformSocials = safeJsonParse<Record<string, string>>(sMap.platform_socials_json, {});
-      const officialWa = String(platformSocials.whatsapp || "").replace(/\D/g, "");
+      const officialWaRaw = String(platformSocials.whatsapp || "").replace(/\D/g, "");
+      const officialWa = formatWaE164(officialWaRaw);
+
+      // Evaluación unificada en Cloudflare D1 (fecha_registro -> +40d prueba y +5d descuento 20% 2x1)
+      const promo5d = await evaluatePromo5dDiscount(env, user, officialWaRaw);
 
       const dirCfg = await env.digital
         .prepare("SELECT modo_monetizacion FROM directorio_config WHERE id = 1")
@@ -443,7 +520,13 @@ export async function handleClientApi(
 
       const nowMs = Date.now();
       const enriched = rawProfiles.map((p) => {
-        const expIso = p.expires_at ? String(p.expires_at) : null;
+        // Para cuentas en prueba gratuita, ambos contadores derivan de la misma fecha_registro en D1
+        const expIso =
+          Number(p.is_courtesy) === 1
+            ? promo5d.vencimiento_prueba
+            : p.expires_at
+            ? String(p.expires_at)
+            : null;
         const dLeft = daysRemaining(expIso);
         const isExpired = expIso ? new Date(expIso).getTime() < nowMs : false;
         const effectiveStatus = isExpired && p.status === "active" ? "paused" : String(p.status);
@@ -460,7 +543,7 @@ export async function handleClientApi(
           countdownBanner =
             "Tu servicio se encuentra En Pausa. Renueva con un NIP válido para reactivarlo conservando todos tus datos, enlace y QR.";
         } else if (Number(p.is_courtesy) === 1 && dLeft !== null) {
-          // Aviso obligatorio desde el primer día de registro + contador diario
+          // Aviso obligatorio desde el primer día de registro + contador diario (mismo fecha_registro + 40d)
           trialBanner = `Prueba gratuita activa: 40 días sin costo (vence el ${expFormatted}) — Quedan ${dLeft} día(s).`;
         } else if (dLeft !== null && dLeft <= 15) {
           countdownBanner = `Quedan ${dLeft} día(s) de vigencia. Renueva anticipadamente para acumular 365 días sobre tu vencimiento actual.`;
@@ -509,6 +592,7 @@ export async function handleClientApi(
         modo_monetizacion: dirCfg?.modo_monetizacion || "gratuito",
         official_logo_url: sMap.official_logo_key ? `/media/${encodeURIComponent(sMap.official_logo_key)}` : null,
         official_whatsapp: officialWa.length >= 7 ? officialWa : null,
+        promo_5d_discount: promo5d,
         campaigns_sso_url: env.RED_CAMPAIGNS_URL,
         public_site_url: env.PUBLIC_SITE_URL,
         legal_texts: safeJsonParse(sMap.legal_texts_json, {}),
@@ -516,6 +600,16 @@ export async function handleClientApi(
         service_review_nips: serviceNipsRes.results || [],
         ad_slots: adSlotsRes.results || [],
       });
+    }
+
+    // 1b. Verificación estricta en backend de elegibilidad del 20% de descuento 2x1 (bloquea si expiró, contrató o está apagada)
+    if (path === "/api/client/promo-5d/status" && method === "GET") {
+      const socialsRow = await env.digital
+        .prepare("SELECT value FROM platform_settings WHERE key = 'platform_socials_json'")
+        .first<{ value: string }>();
+      const platformSocials = safeJsonParse<Record<string, string>>(socialsRow?.value, {});
+      const promo5d = await evaluatePromo5dDiscount(env, user, platformSocials.whatsapp || "");
+      return jsonResponse(promo5d, promo5d.eligible ? 200 : 403);
     }
 
     // 2. Actualizar perfil (Categoría obligatoria sincronizada en 2x1, Estado, Municipio SIN colonia, Estrellas, Pasarelas propias del cliente)

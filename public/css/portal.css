@@ -295,6 +295,92 @@ textarea::placeholder {
   margin-bottom: 0.85rem;
 }
 
+.promo-5d-banner {
+  background: #000000;
+  border: 2px solid var(--gold);
+  border-radius: var(--radius);
+  padding: clamp(0.9rem, 2vw, 1.25rem);
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+  box-shadow: 0 0 24px rgba(212, 175, 55, 0.18);
+}
+
+.promo-5d-copy {
+  flex: 1 1 320px;
+  display: flex;
+  flex-direction: column;
+  gap: 0.4rem;
+}
+
+.promo-5d-kicker {
+  display: inline-block;
+  align-self: flex-start;
+  background: linear-gradient(135deg, var(--gold-light), var(--gold));
+  color: #000000;
+  font-size: 0.74rem;
+  font-weight: 800;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  padding: 0.2rem 0.65rem;
+  border-radius: 999px;
+}
+
+.promo-5d-text {
+  color: #f5f5f5;
+  font-size: clamp(0.9rem, 1.2vw, 1rem);
+  line-height: 1.45;
+}
+
+.promo-5d-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.85rem;
+}
+
+.promo-5d-timer {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+  background: #0b0b0e;
+  border: 1px solid var(--gold);
+  border-radius: 10px;
+  padding: 0.45rem 0.75rem;
+}
+
+.promo-5d-unit {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  min-width: 44px;
+}
+
+.promo-5d-num {
+  color: var(--gold-light);
+  font-weight: 900;
+  font-size: clamp(1.05rem, 1.8vw, 1.3rem);
+  line-height: 1.1;
+  font-variant-numeric: tabular-nums;
+}
+
+.promo-5d-lbl {
+  color: var(--muted);
+  font-size: 0.68rem;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+
+.promo-5d-sep {
+  color: var(--gold);
+  font-weight: 900;
+  font-size: 1.15rem;
+  line-height: 1;
+  margin-bottom: 0.65rem;
+}
+
 .badge {
   display: inline-block;
   padding: 0.22rem 0.6rem;

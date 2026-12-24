@@ -16,6 +16,7 @@
   };
 
   let DATA = null;
+  let PROMO_TIMER_ID = null;
   const ACCEPTED_QR_PROFILES = new Set();
 
   function openModal(title, nodes) {
@@ -80,7 +81,86 @@
     }
 
     document.getElementById("ads-terms-text").textContent = DATA.legal_texts?.ads_terms || "";
+    renderPromo5dBanner();
     renderProfiles();
+  }
+
+  function renderPromo5dBanner() {
+    const banner = document.getElementById("promo-5d-banner");
+    if (!banner) return;
+    if (PROMO_TIMER_ID) {
+      clearInterval(PROMO_TIMER_ID);
+      PROMO_TIMER_ID = null;
+    }
+
+    const promo = DATA?.promo_5d_discount;
+    if (!promo || !promo.eligible || Number(promo.remaining_ms || 0) <= 0) {
+      clearNode(banner);
+      banner.hidden = true;
+      return;
+    }
+
+    clearNode(banner);
+    const daysEl = el("span", { className: "promo-5d-num", text: "00" });
+    const hoursEl = el("span", { className: "promo-5d-num", text: "00" });
+    const minsEl = el("span", { className: "promo-5d-num", text: "00" });
+
+    const targetLocalMs = Date.now() + Number(promo.remaining_ms);
+    const updateCountdown = () => {
+      const leftMs = targetLocalMs - Date.now();
+      if (leftMs <= 0) {
+        if (PROMO_TIMER_ID) {
+          clearInterval(PROMO_TIMER_ID);
+          PROMO_TIMER_ID = null;
+        }
+        clearNode(banner);
+        banner.hidden = true;
+        return;
+      }
+      const totalMinutes = Math.floor(leftMs / 60000);
+      const d = Math.floor(totalMinutes / (24 * 60));
+      const h = Math.floor((totalMinutes % (24 * 60)) / 60);
+      const m = totalMinutes % 60;
+      daysEl.textContent = String(d).padStart(2, "0");
+      hoursEl.textContent = String(h).padStart(2, "0");
+      minsEl.textContent = String(m).padStart(2, "0");
+    };
+
+    const timerBox = el("div", { className: "promo-5d-timer", title: "Tiempo restante para el 20% de descuento" }, [
+      el("div", { className: "promo-5d-unit" }, [daysEl, el("span", { className: "promo-5d-lbl", text: "Días" })]),
+      el("span", { className: "promo-5d-sep", text: ":" }),
+      el("div", { className: "promo-5d-unit" }, [hoursEl, el("span", { className: "promo-5d-lbl", text: "Horas" })]),
+      el("span", { className: "promo-5d-sep", text: ":" }),
+      el("div", { className: "promo-5d-unit" }, [minsEl, el("span", { className: "promo-5d-lbl", text: "Minutos" })]),
+    ]);
+
+    const actions = el("div", { className: "promo-5d-actions" }, [
+      timerBox,
+      promo.whatsapp_url
+        ? el("a", {
+            className: "btn btn-gold",
+            href: promo.whatsapp_url,
+            target: "_blank",
+            rel: "noopener noreferrer",
+            text: "Aprovechar 20% en 2x1 por WhatsApp",
+          })
+        : null,
+    ]);
+
+    banner.appendChild(
+      el("div", { className: "promo-5d-copy" }, [
+        el("span", { className: "promo-5d-kicker", text: "Promoción 20% de descuento — Primeros 5 días" }),
+        el("p", {
+          className: "promo-5d-text",
+          text: "Si contratas antes de los primeros 5 días, obtendrás un 20% de descuento en cualquiera de nuestros paquetes 2x1 (Página Web + Tarjeta Virtual o Página Web + Tarjeta NFC)",
+        }),
+      ])
+    );
+    banner.appendChild(actions);
+
+    updateCountdown();
+    banner.hidden = false;
+    PROMO_TIMER_ID = setInterval(updateCountdown, 15000);
   }
 
   function renderProfiles() {

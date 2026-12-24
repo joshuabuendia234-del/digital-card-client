@@ -281,7 +281,7 @@ export async function getAuthenticatedClient(request: Request, env: Env): Promis
     .prepare(
       `SELECT u.id, u.email, u.role, u.google_sub, u.legal_full_name, u.phone_country_code, u.phone_number,
               u.account_plan, u.is_courtesy, u.registration_completed, u.status,
-              u.vencimiento_web, u.vencimiento_tarjeta, u.vencimiento_nfc, u.vencimiento_llavero
+              u.vencimiento_web, u.vencimiento_tarjeta, u.vencimiento_nfc, u.vencimiento_llavero, u.created_at
        FROM sessions s
        JOIN users u ON u.id = s.user_id
        WHERE s.token_hash = ? AND s.expires_at > ?`

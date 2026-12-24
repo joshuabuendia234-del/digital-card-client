@@ -20,6 +20,7 @@ export interface ClientSessionUser {
   status: string;
   vencimiento_web: string | null;
   vencimiento_tarjeta: string | null;
+  created_at: string;
 }
 
 export interface PlatformPrices {
@@ -32,6 +33,7 @@ export interface PlatformPrices {
   promo_2x1_exclusive: boolean;
   promo_2x1_active: boolean;
   promo_2x1_valid_until: string;
+  promo_5d_discount_20_enabled: boolean;
 }
 
 export interface PaymentGatewayConfig {
