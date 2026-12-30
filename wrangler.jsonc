@@ -6,14 +6,8 @@
   "compatibility_flags": ["nodejs_compat"],
   "observability": {
     "enabled": true,
-    "logs": {
-      "enabled": true,
-      "head_sampling_rate": 1
-    },
-    "traces": {
-      "enabled": true,
-      "head_sampling_rate": 0.1
-    }
+    "logs": { "enabled": true, "head_sampling_rate": 1 },
+    "traces": { "enabled": true, "head_sampling_rate": 0.1 }
   },
   "assets": {
     "directory": "./public",
@@ -22,8 +16,8 @@
   },
   "vars": {
     "CLIENT_BASE_URL": "https://digitalcardclient.waltermediastudio.com",
+    "ADMIN_BASE_URL": "https://digitalcardadmin.waltermediastudio.com",
     "PUBLIC_SITE_URL": "https://digitalcard.waltermediastudio.com",
-    "RED_CAMPAIGNS_URL": "https://red.waltermediastudio.com",
     "SSO_COOKIE_DOMAIN": ".waltermediastudio.com",
     "DEFAULT_TIMEZONE": "America/Mexico_City",
     "LEGAL_VERSION": "2026.2-LFPDPPP-UNIFIED"

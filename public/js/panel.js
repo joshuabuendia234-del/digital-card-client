@@ -1,896 +1,1409 @@
-(() => {
-  const { MX_STATES, el, clearNode, toast, api, compressImageCanvas, clearableInput, downloadQrPng } = window.DCPortal;
+/**
+ * Walter Media Studio — Private Product Panel (Digital Card & Página Web Express)
+ * STRICT ANTI-XSS: zero innerHTML anywhere; uses document.createElement & textContent only.
+ */
+(function () {
+  'use strict';
 
-  const SUBCAT_BY_CAT = {
-    "Música y Entretenimiento": ["Música", "Entretenimiento"],
-    "Profesionistas y Oficios": ["Profesionistas", "Oficios"],
-    Otro: [],
-  };
+  const {
+    THEMES,
+    RESERVED_BASE_NAMES,
+    sanitizeBaseSlug,
+    el,
+    clearEl,
+    showToast,
+    apiJson,
+    compressImageFile,
+    showConfirmModal,
+    showAlertModal,
+    createCountrySelect,
+    triggerPwaInstall,
+  } = window.DC;
 
-  const ESPECIALIDAD_SUGGESTIONS = {
-    Música: "Ej. Grupos y Bandas, Cantantes Solistas, Imitador Musical, Mariachis, DJs",
-    Entretenimiento: "Ej. Payasos, Magos, Comediantes, Imitador de Comedia / Show",
-    Profesionistas: "Ej. Médico, Abogado, Contador, Arquitecto, Ingeniero, Dentista",
-    Oficios: "Ej. Electricista, Albañil, Plomero, Carpintero, Herrero, Mecánico",
-    "": "Ej. Comercio, Consultoría o Servicio",
-  };
+  const PRODUCT = document.body.dataset.product === 'pagina_web' ? 'pagina_web' : 'digital_card';
+  const IS_WEB = PRODUCT === 'pagina_web';
+  const PRODUCT_TITLE = IS_WEB ? 'Página Web Express' : 'Digital Card';
+  const FORMAL_NOTICE =
+    'Aviso importante: Este enlace y su código QR son los únicos medios de acceso directo para sus clientes; para visualizar su perfil, compártalos exactamente como se muestran aquí.';
 
-  let DATA = null;
-  let PROMO_TIMER_ID = null;
-  const ACCEPTED_QR_PROFILES = new Set();
+  const DAYS = [
+    ['monday', 'Lunes'],
+    ['tuesday', 'Martes'],
+    ['wednesday', 'Miércoles'],
+    ['thursday', 'Jueves'],
+    ['friday', 'Viernes'],
+    ['saturday', 'Sábado'],
+    ['sunday', 'Domingo'],
+  ];
 
-  function openModal(title, nodes) {
-    document.getElementById("modal-title").textContent = title;
-    const body = document.getElementById("modal-body");
-    clearNode(body);
-    (Array.isArray(nodes) ? nodes : [nodes]).forEach((n) => body.appendChild(n));
-    document.getElementById("modal-backdrop").hidden = false;
+  let state = null;
+  let justCreatedProfile = false;
+
+  function currentPerfilIdParam() {
+    return new URLSearchParams(window.location.search).get('perfilId') || '';
   }
 
-  function closeModal() {
-    document.getElementById("modal-backdrop").hidden = true;
+  function isPrefillRequested() {
+    return new URLSearchParams(window.location.search).get('prefill') === '1';
   }
 
-  function switchTopSection(which) {
-    ["profiles", "renew", "ads"].forEach((k) => {
-      document.getElementById(`nav-${k}`).classList.toggle("active", k === which);
-      document.getElementById(`section-${k}`).hidden = k !== which;
-    });
-  }
+  async function loadPanel() {
+    const pid = currentPerfilIdParam();
+    const qs = new URLSearchParams({ producto: PRODUCT });
+    if (pid) qs.set('perfilId', pid);
 
-  async function boot() {
-    document.getElementById("modal-close").addEventListener("click", closeModal);
-    document.getElementById("nav-profiles").addEventListener("click", () => switchTopSection("profiles"));
-    document.getElementById("nav-renew").addEventListener("click", () => switchTopSection("renew"));
-    document.getElementById("nav-ads").addEventListener("click", () => switchTopSection("ads"));
-
-    bindRenewForm();
-    bindAdsForm();
-
-    await loadDashboard();
-  }
-
-  async function loadDashboard() {
-    try {
-      DATA = await api("/api/client/dashboard");
-    } catch {
-      window.location.href = "/";
+    const { ok, status, data } = await apiJson(`/api/me?${qs.toString()}`);
+    if (!ok) {
+      if (status === 401) {
+        document.getElementById('panel-unauth').classList.remove('hidden');
+        document.getElementById('panel-main-root').classList.add('hidden');
+      }
       return;
     }
 
-    if (DATA.official_logo_url) {
-      const logo = document.getElementById("panel-logo");
-      logo.src = DATA.official_logo_url;
-      logo.hidden = false;
-    }
-    document.getElementById("client-email-label").textContent = `Cuenta Gmail (inmutable): ${DATA.user.email}`;
-    document.getElementById("btn-my-campaigns").href = DATA.campaigns_sso_url;
-    document.getElementById("btn-panel-directory").href = `${DATA.public_site_url}/directorio`;
+    state = data;
+    document.getElementById('panel-unauth').classList.add('hidden');
+    document.getElementById('panel-main-root').classList.remove('hidden');
 
-    // Mostrar botones de WhatsApp oficial SOLO si el administrador lo configuró
-    const supportBtn = document.getElementById("btn-support-wa");
-    const renewWaBtn = document.getElementById("btn-renew-wa");
-    if (DATA.official_whatsapp) {
-      supportBtn.href = `https://wa.me/${DATA.official_whatsapp}?text=${encodeURIComponent("Hola soporte DIGITAL CARD, necesito ayuda con mi perfil.")}`;
-      supportBtn.hidden = false;
-      renewWaBtn.href = `https://wa.me/${DATA.official_whatsapp}?text=${encodeURIComponent("Hola DIGITAL CARD, deseo adquirir un NIP de renovación.")}`;
-      renewWaBtn.hidden = false;
+    const emailBadge = document.getElementById('panel-user-email');
+    emailBadge.textContent = data.user.email;
+    emailBadge.classList.remove('hidden');
+    document.getElementById('btn-logout').classList.remove('hidden');
+    document.getElementById('btn-pwa-fixed').classList.remove('hidden');
+    if (data.user.role === 'admin') {
+      const admBtn = document.getElementById('btn-go-admin');
+      if (data.adminBaseUrl) admBtn.href = data.adminBaseUrl;
+      admBtn.classList.remove('hidden');
+    }
+
+    // Step 2 of exact Gmail flow: First access shows modal with 4 mandatory legal checkboxes BEFORE asking name/phone!
+    if (!data.user.legal_accepted && data.user.role !== 'admin') {
+      openLegalModal4(data.legalDocs);
+      return;
+    }
+
+    renderQuickSwitcher(data);
+    renderTrialBanner(data);
+    renderContrataYa(data);
+
+    if (!data.activeProfile) {
+      renderFirstTimeForm(data);
+      clearEl(document.getElementById('post-save-root'));
     } else {
-      supportBtn.hidden = true;
-      renewWaBtn.hidden = true;
+      renderFullProfileEditor(data.activeProfile, data);
+      renderPostSaveBottom(data.activeProfile, data);
     }
-
-    document.getElementById("ads-terms-text").textContent = DATA.legal_texts?.ads_terms || "";
-    renderPromo5dBanner();
-    renderProfiles();
   }
 
-  function renderPromo5dBanner() {
-    const banner = document.getElementById("promo-5d-banner");
-    if (!banner) return;
-    if (PROMO_TIMER_ID) {
-      clearInterval(PROMO_TIMER_ID);
-      PROMO_TIMER_ID = null;
-    }
+  function openLegalModal4(docs) {
+    const dlg = document.getElementById('modal-legal-4');
+    const c1 = document.getElementById('chk-l-1');
+    const c2 = document.getElementById('chk-l-2');
+    const c3 = document.getElementById('chk-l-3');
+    const c4 = document.getElementById('chk-l-4');
+    const btn = document.getElementById('btn-accept-4-legal');
+    const fb = document.getElementById('legal-4-feedback');
 
-    const promo = DATA?.promo_5d_discount;
-    if (!promo || !promo.eligible || Number(promo.remaining_ms || 0) <= 0) {
-      clearNode(banner);
-      banner.hidden = true;
-      return;
-    }
+    const sync = () => {
+      btn.disabled = !(c1.checked && c2.checked && c3.checked && c4.checked);
+    };
+    c1.onchange = sync;
+    c2.onchange = sync;
+    c3.onchange = sync;
+    c4.onchange = sync;
+    sync();
 
-    clearNode(banner);
-    const daysEl = el("span", { className: "promo-5d-num", text: "00" });
-    const hoursEl = el("span", { className: "promo-5d-num", text: "00" });
-    const minsEl = el("span", { className: "promo-5d-num", text: "00" });
+    const openDoc = (title, text) => {
+      document.getElementById('doc-reader-title').textContent = title;
+      document.getElementById('doc-reader-body').textContent = text || '';
+      document.getElementById('modal-doc-reader').showModal();
+    };
+    document.getElementById('view-doc-1').onclick = () => openDoc('Términos y Condiciones', docs.terminos);
+    document.getElementById('view-doc-2').onclick = () => openDoc('Política de Retención y Respaldo', docs.retencion);
+    document.getElementById('view-doc-3').onclick = () => openDoc('Aviso de Privacidad (LFPDPPP)', docs.privacidad);
+    document.getElementById('view-doc-4').onclick = () => openDoc('Uso Lícito y Deslinde de Responsabilidad', docs.usoLicito);
 
-    const targetLocalMs = Date.now() + Number(promo.remaining_ms);
-    const updateCountdown = () => {
-      const leftMs = targetLocalMs - Date.now();
-      if (leftMs <= 0) {
-        if (PROMO_TIMER_ID) {
-          clearInterval(PROMO_TIMER_ID);
-          PROMO_TIMER_ID = null;
-        }
-        clearNode(banner);
-        banner.hidden = true;
+    btn.onclick = async () => {
+      fb.textContent = 'Registrando aceptación legal...';
+      const res = await apiJson('/api/client/accept-legal', {
+        method: 'POST',
+        body: {
+          producto: PRODUCT,
+          checkTerminos: c1.checked,
+          checkRetencion: c2.checked,
+          checkPrivacidad: c3.checked,
+          checkUsoLicito: c4.checked,
+        },
+      });
+      if (!res.ok) {
+        fb.textContent = res.data.error || 'Error al registrar aceptación.';
+        fb.className = 'form-feedback is-error';
         return;
       }
-      const totalMinutes = Math.floor(leftMs / 60000);
-      const d = Math.floor(totalMinutes / (24 * 60));
-      const h = Math.floor((totalMinutes % (24 * 60)) / 60);
-      const m = totalMinutes % 60;
-      daysEl.textContent = String(d).padStart(2, "0");
-      hoursEl.textContent = String(h).padStart(2, "0");
-      minsEl.textContent = String(m).padStart(2, "0");
+      dlg.close();
+      await loadPanel();
     };
 
-    const timerBox = el("div", { className: "promo-5d-timer", title: "Tiempo restante para el 20% de descuento" }, [
-      el("div", { className: "promo-5d-unit" }, [daysEl, el("span", { className: "promo-5d-lbl", text: "Días" })]),
-      el("span", { className: "promo-5d-sep", text: ":" }),
-      el("div", { className: "promo-5d-unit" }, [hoursEl, el("span", { className: "promo-5d-lbl", text: "Horas" })]),
-      el("span", { className: "promo-5d-sep", text: ":" }),
-      el("div", { className: "promo-5d-unit" }, [minsEl, el("span", { className: "promo-5d-lbl", text: "Minutos" })]),
+    if (!dlg.open) dlg.showModal();
+  }
+
+  function renderQuickSwitcher(data) {
+    const slot = document.getElementById('quick-switch-slot');
+    clearEl(slot);
+
+    // Admin unlimited multi-account selector: complete list of ALL created Digital Cards & Páginas Web Express
+    if (data.user.role === 'admin' && (data.allOwnedProfiles || []).length > 0) {
+      const sel = el('select', { className: 'btn-subtle' });
+      sel.appendChild(el('option', { value: '', textContent: 'Cambiar a cualquier cuenta/página creada...' }));
+      for (const p of data.allOwnedProfiles) {
+        const lbl = `${p.producto === 'pagina_web' ? '[Web Express]' : '[Digital Card]'} ${p.nombre_publico} (${p.slug_final})`;
+        const opt = el('option', { value: `${p.producto}|${p.id}`, textContent: lbl });
+        if (data.activeProfile && data.activeProfile.id === p.id) opt.selected = true;
+        sel.appendChild(opt);
+      }
+      sel.addEventListener('change', () => {
+        if (!sel.value) return;
+        const [prod, id] = sel.value.split('|');
+        window.location.href = prod === 'pagina_web' ? `/paginaweb/panel?perfilId=${encodeURIComponent(id)}` : `/panel?perfilId=${encodeURIComponent(id)}`;
+      });
+      slot.appendChild(el('span', { className: 'promo-badge', textContent: 'Selector rápido Admin:' }));
+      slot.appendChild(sel);
+      return;
+    }
+
+    // Regular user owning BOTH products: clean visible quick-switch tab without re-login!
+    if (data.hasBothProducts) {
+      const targetHref = IS_WEB ? '/panel' : '/paginaweb/panel';
+      const targetLabel = IS_WEB ? 'Cambiar a mi Digital Card' : 'Cambiar a mi Página Web Express';
+      slot.appendChild(
+        el('a', { className: 'btn-outline-gold', href: targetHref, textContent: targetLabel })
+      );
+    }
+  }
+
+  function renderTrialBanner(data) {
+    const slot = document.getElementById('trial-banner-slot');
+    clearEl(slot);
+    if (data.user.role === 'admin') return;
+
+    const tc = data.trialConfig;
+    const p = data.activeProfile;
+    if (!tc.pruebaActiva && !p) return;
+
+    const dias = tc.diasPrueba;
+    const expiryDateStr = p
+      ? String(p.fecha_vencimiento || '').slice(0, 10)
+      : new Date(Date.now() + dias * 86400000).toISOString().slice(0, 10);
+    const remDays = p ? p.commercial.remainingDays : dias;
+
+    slot.appendChild(
+      el('div', { className: 'trial-banner' }, [
+        el('div', {}, [
+          el('strong', {
+            textContent:
+              remDays > 0
+                ? `Prueba gratuita activa: ${dias} días sin costo (vence el ${expiryDateStr})`
+                : `Tu prueba gratuita de ${dias} días venció el ${expiryDateStr}`,
+          }),
+          el('div', {
+            className: 'cost-desc',
+            textContent:
+              remDays > 0
+                ? `Contador diario: te quedan ${remDays} día(s) de vigencia en ${PRODUCT_TITLE}.`
+                : 'Renueva en "Contrata ya" para reactivar tu enlace público (tus datos se conservan 120 días).',
+          }),
+        ]),
+        el('span', { className: 'promo-badge', textContent: remDays > 0 ? `${remDays} días restantes` : 'Vencido' }),
+      ])
+    );
+  }
+
+  /**
+   * Collapsible "Contrata ya" strictly implementing the 3 dynamic visibility windows from D1 config_global!
+   */
+  function renderContrataYa(data) {
+    const slot = document.getElementById('contrata-ya-slot');
+    clearEl(slot);
+    if (data.user.role === 'admin' || !data.activeProfile) return;
+
+    const c = data.activeProfile.commercial;
+    const stage = c.stage; // 'discount' | 'middle' | 'expiry_warning' | 'expired' | 'paid_active'
+
+    const details = el('details', { className: 'contrata-details' });
+    // Auto-open during discount or expiry warning/expired; STAY COLLAPSED in middle period!
+    if (stage === 'discount' || stage === 'expiry_warning' || stage === 'expired') {
+      details.open = true;
+    }
+
+    const summaryText =
+      stage === 'discount'
+        ? `Contrata ya — ${c.porcentajeDescuento}% de descuento inicial (${c.discountDaysLeft} día(s) restantes)`
+        : stage === 'expiry_warning'
+          ? `Contrata ya — Aviso de vencimiento (${c.remainingDays} día(s) restantes)`
+          : stage === 'expired'
+            ? 'Contrata ya — Renueva para reactivar tu enlace público'
+            : 'Contrata ya';
+
+    details.appendChild(el('summary', { textContent: summaryText }));
+
+    const body = el('div', { className: 'contrata-body' });
+
+    if (stage === 'discount') {
+      body.appendChild(
+        el('div', { className: 'formal-notice-box' }, [
+          el('strong', {
+            textContent: `Descuento inicial del ${c.porcentajeDescuento}% por pago anticipado — quedan ${c.discountDaysLeft} día(s) de los primeros ${c.diasDescuentoInicial} días.`,
+          }),
+        ])
+      );
+      body.appendChild(
+        el('div', { className: 'price-diff-grid' }, [
+          el('div', { className: 'price-diff-box' }, [
+            el('strong', { textContent: 'Precio Nacional (Mercado Pago)' }),
+            el('div', { className: 'plan-price', textContent: `$${c.precioNacionalDescuento} MXN` }),
+            el('div', { className: 'cost-desc', textContent: `Precio regular: $${c.precioNacional} MXN (ahorras ${c.porcentajeDescuento}%)` }),
+          ]),
+          el('div', { className: 'price-diff-box' }, [
+            el('strong', { textContent: 'Precio Internacional (PayPal y Stripe)' }),
+            el('div', { className: 'plan-price', textContent: `$${c.precioInternacionalDescuento} MXN` }),
+            el('div', { className: 'cost-desc', textContent: `Precio regular: $${c.precioInternacional} MXN (incluye comisiones internacionales)` }),
+          ]),
+        ])
+      );
+    } else if (stage === 'expiry_warning' || stage === 'expired') {
+      body.appendChild(
+        el('div', { className: 'formal-notice-box' }, [
+          el('strong', {
+            textContent:
+              stage === 'expired'
+                ? 'Tu periodo gratuito venció. Contrata tu anualidad regular para reactivar tu enlace público inmediatamente.'
+                : `Aviso de vencimiento: estás en los últimos ${c.diasAvisoVencimiento} días de tu prueba (${c.remainingDays} día(s) restantes).`,
+          }),
+        ])
+      );
+      body.appendChild(
+        el('div', { className: 'price-diff-grid' }, [
+          el('div', { className: 'price-diff-box' }, [
+            el('strong', { textContent: 'Precio Regular Nacional (Mercado Pago)' }),
+            el('div', { className: 'plan-price', textContent: `$${c.precioNacional} MXN / año` }),
+          ]),
+          el('div', { className: 'price-diff-box' }, [
+            el('strong', { textContent: 'Precio Regular Internacional (PayPal y Stripe)' }),
+            el('div', { className: 'plan-price', textContent: `$${c.precioInternacional} MXN / año` }),
+          ]),
+        ])
+      );
+    } else if (stage === 'middle') {
+      body.appendChild(
+        el('p', {
+          className: 'cost-desc',
+          textContent: `Tu prueba gratuita de ${c.diasPrueba} días sigue activa (${c.remainingDays} días restantes). Si deseas contratar anticipadamente tu anualidad regular, contáctanos o ingresa tu NIP aquí:`,
+        })
+      );
+    } else {
+      body.appendChild(
+        el('p', {
+          className: 'cost-desc',
+          textContent: `Tu anualidad está activa hasta ${String(data.activeProfile.fecha_vencimiento).slice(0, 10)}.`,
+        })
+      );
+    }
+
+    // Admin Global WhatsApp (dynamic pre-filled message) & Active Admin Global Payment Gateways
+    const gwRow = el('div', { className: 'row-actions' });
+    if (c.waClientHref) {
+      gwRow.appendChild(
+        el('a', {
+          className: 'btn-action btn-whatsapp',
+          href: c.waClientHref,
+          target: '_blank',
+          rel: 'noopener noreferrer',
+          textContent: 'Contratar por WhatsApp',
+        })
+      );
+    }
+    if (c.adminGateways.mercadopago) {
+      gwRow.appendChild(
+        el('a', {
+          className: 'btn-pay-gw',
+          href: c.adminGateways.mercadopago,
+          target: '_blank',
+          rel: 'noopener noreferrer',
+          textContent: 'Pagar con Mercado Pago (Nacional)',
+        })
+      );
+    }
+    if (c.adminGateways.paypal) {
+      gwRow.appendChild(
+        el('a', {
+          className: 'btn-pay-gw',
+          href: c.adminGateways.paypal,
+          target: '_blank',
+          rel: 'noopener noreferrer',
+          textContent: 'Pagar con PayPal (Internacional)',
+        })
+      );
+    }
+    if (c.adminGateways.stripe) {
+      gwRow.appendChild(
+        el('a', {
+          className: 'btn-pay-gw',
+          href: c.adminGateways.stripe,
+          target: '_blank',
+          rel: 'noopener noreferrer',
+          textContent: 'Pagar con Stripe (Internacional)',
+        })
+      );
+    }
+    if (gwRow.childNodes.length > 0) body.appendChild(gwRow);
+
+    // NIP activation (1 full year from activation)
+    const nipIn = el('input', { type: 'text', placeholder: '¿Tienes un NIP anual? Ej. WMS-XXXX-XXXX', maxlength: '28' });
+    const nipBtn = el('button', {
+      type: 'button',
+      className: 'btn-outline-gold',
+      textContent: 'Activar NIP (1 año)',
+      onClick: async () => {
+        const res = await apiJson(`/api/client/profile/${data.activeProfile.id}/nip`, {
+          method: 'POST',
+          body: { codigo_nip: nipIn.value.trim() },
+        });
+        if (!res.ok) return showToast(res.data.error || 'NIP inválido.', true);
+        showToast(res.data.message);
+        await loadPanel();
+      },
+    });
+    body.appendChild(el('div', { className: 'row-actions' }, [nipIn, nipBtn]));
+
+    details.appendChild(body);
+    slot.appendChild(details);
+  }
+
+  /**
+   * First-Time Single-Pass Capture Form with Editable Slug Preview & Reserved-Word Validation
+   */
+  function renderFirstTimeForm(data) {
+    const root = document.getElementById('editor-root');
+    clearEl(root);
+
+    const pre = isPrefillRequested() && data.prefillSource ? data.prefillSource : null;
+    const preBase = pre ? sanitizeBaseSlug(pre.slug_final) : '';
+
+    const nombreIn = el('input', { type: 'text', value: pre?.nombre_publico || '', required: true, maxlength: '100', placeholder: 'Nombre público o comercial *' });
+    const legalIn = el('input', { type: 'text', value: pre?.nombre_legal || '', maxlength: '120', placeholder: 'Nombre legal completo (oculto si hay alias)' });
+    const profIn = el('input', {
+      type: 'text',
+      value: pre?.profesion_categoria || '',
+      maxlength: '90',
+      placeholder: IS_WEB ? 'Categoría artística o giro (Ej. Cantante, Grupo, Salón)' : 'Profesión o título (Ej. Licenciado, Médico, Arquitecto)',
+    });
+    const ccSel = createCountrySelect(pre?.codigo_pais || '52');
+    const phoneIn = el('input', { type: 'tel', value: pre?.telefono_principal || '', required: true, maxlength: '15', placeholder: '5512345678 *' });
+    const estadoIn = el('input', { type: 'text', value: pre?.estado_ubicacion || '', maxlength: '80', placeholder: 'Estado (Ej. Jalisco, CDMX)' });
+    const munIn = el('input', { type: 'text', value: pre?.municipio_ciudad || '', maxlength: '80', placeholder: 'Municipio / Ciudad' });
+    const cobIn = el('input', { type: 'text', value: pre?.cobertura_estados || '', maxlength: '240', placeholder: 'Cobertura opcional en otros estados' });
+    const baseSlugIn = el('input', { type: 'text', value: preBase, maxlength: '48', placeholder: 'ej. payasito (minúsculas, sin espacios)' });
+
+    const slugFeedback = el('p', { className: 'form-feedback' });
+    const saveBtn = el('button', { type: 'submit', className: 'btn-gold', textContent: 'Guardar y Crear Enlace Definitivo' });
+
+    function validateSlugInput() {
+      const cleaned = sanitizeBaseSlug(baseSlugIn.value);
+      if (baseSlugIn.value !== cleaned) baseSlugIn.value = cleaned;
+      if (!cleaned) {
+        slugFeedback.textContent = '';
+        slugFeedback.className = 'form-feedback';
+        saveBtn.disabled = false;
+        return;
+      }
+      if (RESERVED_BASE_NAMES.has(cleaned)) {
+        slugFeedback.textContent = 'Este nombre no está disponible, elige otro';
+        slugFeedback.className = 'form-feedback is-error';
+        saveBtn.disabled = true;
+      } else {
+        const preview = IS_WEB ? `www.${cleaned}.com` : `${cleaned}.com`;
+        slugFeedback.textContent = `Vista previa de enlace: ${data.publicSiteUrl}/${preview} (si ya existe, se asignará número consecutivo automáticamente)`;
+        slugFeedback.className = 'form-feedback is-ok';
+        saveBtn.disabled = false;
+      }
+    }
+
+    nombreIn.addEventListener('input', () => {
+      if (!baseSlugIn.dataset.touched) {
+        baseSlugIn.value = sanitizeBaseSlug(nombreIn.value);
+        validateSlugInput();
+      }
+    });
+    baseSlugIn.addEventListener('input', () => {
+      baseSlugIn.dataset.touched = '1';
+      validateSlugInput();
+    });
+    validateSlugInput();
+
+    const slugGroup = el('div', { className: 'slug-preview-group' }, [
+      IS_WEB ? el('span', { className: 'slug-affix', textContent: 'www.' }) : null,
+      baseSlugIn,
+      el('span', { className: 'slug-affix', textContent: '.com' }),
     ]);
 
-    const actions = el("div", { className: "promo-5d-actions" }, [
-      timerBox,
-      promo.whatsapp_url
-        ? el("a", {
-            className: "btn btn-gold",
-            href: promo.whatsapp_url,
-            target: "_blank",
-            rel: "noopener noreferrer",
-            text: "Aprovechar 20% en 2x1 por WhatsApp",
+    const form = el('form', { className: 'portal-card', novalidate: true }, [
+      el('h2', { textContent: pre ? `Crear tu ${PRODUCT_TITLE} (datos precargados)` : `Configura tu ${PRODUCT_TITLE}` }),
+      el('p', { className: 'cost-desc', textContent: 'Captura única de tus datos iniciales. Tu enlace quedará único e inmutable después de guardar.' }),
+      el('div', { className: 'form-grid' }, [
+        el('div', { className: 'field' }, [el('label', { textContent: 'Nombre público / alias comercial *' }), nombreIn]),
+        el('div', { className: 'field' }, [el('label', { textContent: 'Nombre legal completo (opcional)' }), legalIn]),
+        el('div', { className: 'field' }, [el('label', { textContent: IS_WEB ? 'Categoría / Giro' : 'Profesión / Título' }), profIn]),
+        el('div', { className: 'field' }, [
+          el('label', { textContent: 'Teléfono principal obligatorio (+52 predeterminado) *' }),
+          el('div', { className: 'phone-e164-row' }, [ccSel, phoneIn]),
+        ]),
+        el('div', { className: 'field' }, [el('label', { textContent: 'Estado' }), estadoIn]),
+        el('div', { className: 'field' }, [el('label', { textContent: 'Municipio / Ciudad' }), munIn]),
+        el('div', { className: 'field' }, [el('label', { textContent: 'Cobertura en otros estados (opcional)' }), cobIn]),
+      ]),
+      el('div', { className: 'field', style: 'margin-top:16px' }, [
+        el('label', {
+          textContent: IS_WEB
+            ? 'Vista previa editable de tu enlace (prefijo fijo www. y terminación .com):'
+            : 'Vista previa editable de tu enlace (sin prefijo, terminación fija .com):',
+        }),
+        slugGroup,
+        slugFeedback,
+      ]),
+      el('div', { className: 'formal-notice-box', textContent: FORMAL_NOTICE }),
+      el('div', { className: 'row-actions', style: 'margin-top:14px' }, [saveBtn]),
+    ]);
+
+    form.addEventListener('submit', async (ev) => {
+      ev.preventDefault();
+      if (RESERVED_BASE_NAMES.has(sanitizeBaseSlug(baseSlugIn.value))) {
+        showToast('Este nombre no está disponible, elige otro', true);
+        return;
+      }
+      const payload = {
+        producto: PRODUCT,
+        nombre_publico: nombreIn.value.trim(),
+        nombre_legal: legalIn.value.trim(),
+        profesion_categoria: profIn.value.trim(),
+        codigo_pais: ccSel.value,
+        telefono_principal: phoneIn.value.trim(),
+        estado_ubicacion: estadoIn.value.trim(),
+        municipio_ciudad: munIn.value.trim(),
+        cobertura_estados: cobIn.value.trim(),
+        base_slug: baseSlugIn.value.trim() || nombreIn.value.trim(),
+        // Carry over prefill fields when created from cross-sell button
+        eslogan: pre?.eslogan || '',
+        tema: pre?.tema || 'corporativo',
+        quienes_somos: pre?.quienes_somos || '',
+        horario: pre?.horario || {},
+        costos: pre?.costos || [],
+        promociones: pre?.promociones || [],
+        enlaces: pre?.enlaces || [],
+        paypal_url: pre?.paypal_url || '',
+        mercadopago_url: pre?.mercadopago_url || '',
+        stripe_url: pre?.stripe_url || '',
+      };
+
+      const res = await apiJson('/api/client/profile/create', { method: 'POST', body: payload });
+      if (!res.ok) return showToast(res.data.error || 'No se pudo guardar.', true);
+
+      justCreatedProfile = true;
+      showToast(res.data.message);
+      // Remove ?prefill=1 from URL cleanly
+      window.history.replaceState({}, '', IS_WEB ? '/paginaweb/panel' : '/panel');
+      await loadPanel();
+    });
+
+    root.appendChild(form);
+  }
+
+  /**
+   * Full Profile Editor (Tabs: Datos, Contenido, Enlaces Ilimitados, Multimedia, Pasarelas Propias, Temas & Métricas)
+   */
+  function renderFullProfileEditor(profile, data) {
+    const root = document.getElementById('editor-root');
+    clearEl(root);
+
+    const draft = {
+      nombre_publico: profile.nombre_publico || '',
+      nombre_legal: profile.nombre_legal || '',
+      profesion_categoria: profile.profesion_categoria || '',
+      eslogan: profile.eslogan || '',
+      tema: profile.tema || 'corporativo',
+      codigo_pais: profile.codigo_pais || '52',
+      telefono_principal: profile.telefono_principal || '',
+      telefonos_secundarios: Array.isArray(profile.telefonos_secundarios) ? profile.telefonos_secundarios.map((x) => Object.assign({}, x)) : [],
+      correo_publico: profile.correo_publico || '',
+      estado_ubicacion: profile.estado_ubicacion || '',
+      municipio_ciudad: profile.municipio_ciudad || '',
+      cobertura_estados: profile.cobertura_estados || '',
+      domicilio_fisico: profile.domicilio_fisico || '',
+      maps_url: profile.maps_url || '',
+      timezone: profile.timezone || 'America/Mexico_City',
+      quienes_somos: profile.quienes_somos || '',
+      horario: Object.assign({}, profile.horario || {}),
+      costos: Array.isArray(profile.costos) ? profile.costos.map((x) => Object.assign({}, x)) : [],
+      promociones: Array.isArray(profile.promociones) ? profile.promociones.map((x) => Object.assign({}, x)) : [],
+      faq: Array.isArray(profile.faq) ? profile.faq.map((x) => Object.assign({}, x)) : [],
+      logros: Array.isArray(profile.logros) ? profile.logros.map((x) => Object.assign({}, x)) : [],
+      enlaces: Array.isArray(profile.enlaces) ? profile.enlaces.map((x) => Object.assign({}, x)) : [],
+      datos_bancarios: Object.assign({}, profile.datos_bancarios || {}),
+      paypal_url: profile.paypal_url || '',
+      mercadopago_url: profile.mercadopago_url || '',
+      stripe_url: profile.stripe_url || '',
+    };
+
+    const card = el('section', { className: 'portal-card' });
+
+    // Header showing immutable slug & anonymous metrics
+    card.appendChild(
+      el('div', { className: 'row-actions', style: 'justify-content:space-between;margin-bottom:14px' }, [
+        el('div', {}, [
+          el('h2', { textContent: `${profile.nombre_publico} — ${profile.slug_final}` }),
+          el('div', {
+            className: 'cost-desc',
+            textContent: `Visitas anónimas: ${profile.visitas || 0} · Descargas vCard (.vcf): ${profile.descargas_vcard || 0} · Enlace inmutable`,
+          }),
+        ]),
+        el('a', {
+          className: 'btn-outline-gold',
+          href: profile.publicUrl,
+          target: '_blank',
+          rel: 'noopener noreferrer',
+          textContent: 'Abrir Vista Pública',
+        }),
+      ])
+    );
+
+    const tabs = [
+      { id: 'datos', label: 'Datos y Ubicación' },
+      { id: 'contenido', label: IS_WEB ? 'Contenido, FAQ y Logros' : 'Contenido y Logros' },
+      { id: 'enlaces', label: 'Enlaces Ilimitados' },
+      { id: 'media', label: `Fotos (${profile.multimedia.galeria.length}/${profile.galeriaMax})` },
+      { id: 'pagos', label: 'Mis Pasarelas de Pago' },
+      { id: 'temas', label: '5 Temas y Vista Previa' },
+    ];
+
+    let activeTab = 'datos';
+    const tabBtns = [];
+    const tabPanels = {};
+    const tabBar = el('div', { className: 'panel-tabs' });
+    for (const t of tabs) {
+      const b = el('button', {
+        type: 'button',
+        className: `panel-tab-btn ${t.id === activeTab ? 'is-active' : ''}`,
+        textContent: t.label,
+        onClick: () => {
+          activeTab = t.id;
+          tabBtns.forEach((btn) => btn.classList.toggle('is-active', btn.dataset.tid === activeTab));
+          for (const [k, pnl] of Object.entries(tabPanels)) pnl.classList.toggle('hidden', k !== activeTab);
+          if (activeTab === 'temas') renderLivePreview();
+        },
+      });
+      b.dataset.tid = t.id;
+      tabBtns.push(b);
+      tabBar.appendChild(b);
+    }
+    card.appendChild(tabBar);
+
+    async function saveDraft(customToast) {
+      const res = await apiJson(`/api/client/profile/${profile.id}`, { method: 'PUT', body: draft });
+      if (!res.ok) return showToast(res.data.error || 'Error al guardar.', true);
+      showToast(customToast || 'Cambios guardados correctamente.');
+      await loadPanel();
+    }
+
+    // ---- TAB 1: DATOS Y UBICACIÓN ----
+    const pDatos = el('div', {});
+    const mkIn = (val, ph, onChange, type) => {
+      const inp = el('input', { type: type || 'text', value: val || '', placeholder: ph || '' });
+      inp.addEventListener('input', () => onChange(inp.value));
+      return inp;
+    };
+    const ccSel = createCountrySelect(draft.codigo_pais);
+    ccSel.addEventListener('change', () => (draft.codigo_pais = ccSel.value));
+
+    pDatos.appendChild(
+      el('div', { className: 'form-grid' }, [
+        el('div', { className: 'field' }, [el('label', { textContent: 'Nombre público / alias *' }), mkIn(draft.nombre_publico, '', (v) => (draft.nombre_publico = v))]),
+        el('div', { className: 'field' }, [el('label', { textContent: 'Nombre legal (oculto si hay alias)' }), mkIn(draft.nombre_legal, '', (v) => (draft.nombre_legal = v))]),
+        el('div', { className: 'field' }, [el('label', { textContent: IS_WEB ? 'Categoría artística / giro' : 'Profesión / título' }), mkIn(draft.profesion_categoria, '', (v) => (draft.profesion_categoria = v))]),
+        el('div', { className: 'field' }, [el('label', { textContent: 'Eslogan / frase breve' }), mkIn(draft.eslogan, '', (v) => (draft.eslogan = v))]),
+        el('div', { className: 'field' }, [
+          el('label', { textContent: 'Teléfono principal obligatorio *' }),
+          el('div', { className: 'phone-e164-row' }, [ccSel, mkIn(draft.telefono_principal, '5512345678', (v) => (draft.telefono_principal = v), 'tel')]),
+        ]),
+        el('div', { className: 'field' }, [el('label', { textContent: 'Correo público (opcional)' }), mkIn(draft.correo_publico, '', (v) => (draft.correo_publico = v), 'email')]),
+        el('div', { className: 'field' }, [el('label', { textContent: 'Estado' }), mkIn(draft.estado_ubicacion, '', (v) => (draft.estado_ubicacion = v))]),
+        el('div', { className: 'field' }, [el('label', { textContent: 'Municipio / Ciudad' }), mkIn(draft.municipio_ciudad, '', (v) => (draft.municipio_ciudad = v))]),
+        el('div', { className: 'field' }, [el('label', { textContent: 'Cobertura en otros estados' }), mkIn(draft.cobertura_estados, '', (v) => (draft.cobertura_estados = v))]),
+        IS_WEB ? el('div', { className: 'field' }, [el('label', { textContent: 'Domicilio físico (opcional)' }), mkIn(draft.domicilio_fisico, '', (v) => (draft.domicilio_fisico = v))]) : null,
+        el('div', { className: 'field' }, [el('label', { textContent: 'Enlace oficial de Google Maps' }), mkIn(draft.maps_url, 'https://maps.google.com/...', (v) => (draft.maps_url = v), 'url')]),
+      ])
+    );
+
+    // Secondary phones
+    const secPhonesBox = el('div', { style: 'margin-top:14px' });
+    function renderSecPhones() {
+      clearEl(secPhonesBox);
+      secPhonesBox.appendChild(el('strong', { textContent: 'Teléfonos secundarios (con etiqueta):' }));
+      draft.telefonos_secundarios.forEach((sp, i) => {
+        const lIn = mkIn(sp.label, 'Etiqueta (Ej. Oficina)', (v) => (sp.label = v));
+        const cS = createCountrySelect(sp.countryCode || '52');
+        cS.addEventListener('change', () => (sp.countryCode = cS.value));
+        const nIn = mkIn(sp.number, 'Número', (v) => (sp.number = v), 'tel');
+        secPhonesBox.appendChild(
+          el('div', { className: 'form-grid', style: 'margin-top:6px;align-items:center' }, [
+            lIn,
+            cS,
+            nIn,
+            el('button', {
+              type: 'button',
+              className: 'btn-danger',
+              textContent: 'Quitar',
+              onClick: () => {
+                draft.telefonos_secundarios.splice(i, 1);
+                renderSecPhones();
+              },
+            }),
+          ])
+        );
+      });
+      secPhonesBox.appendChild(
+        el('button', {
+          type: 'button',
+          className: 'btn-subtle',
+          style: 'margin-top:8px',
+          textContent: '+ Agregar teléfono secundario',
+          onClick: () => {
+            draft.telefonos_secundarios.push({ label: 'Oficina', countryCode: '52', number: '' });
+            renderSecPhones();
+          },
+        })
+      );
+    }
+    renderSecPhones();
+    pDatos.appendChild(secPhonesBox);
+    tabPanels.datos = pDatos;
+
+    // ---- TAB 2: CONTENIDO, HORARIO, COSTOS, PROMOS, FAQ (WEB), LOGROS ----
+    const pCont = el('div', { className: 'hidden' });
+    const aboutArea = el('textarea', { rows: '4', maxlength: '3000', placeholder: 'Quiénes somos...' });
+    aboutArea.value = draft.quienes_somos;
+    aboutArea.addEventListener('input', () => (draft.quienes_somos = aboutArea.value));
+    pCont.appendChild(el('div', { className: 'field' }, [el('label', { textContent: 'Quiénes somos' }), aboutArea]));
+
+    // Schedule
+    const schedWrap = el('div', { style: 'margin-top:16px' }, [el('h3', { textContent: 'Horario (Abierto / Cerrado en tiempo real)' })]);
+    for (const [dk, dl] of DAYS) {
+      if (!draft.horario[dk]) draft.horario[dk] = { enabled: false, open: '09:00', close: '18:00' };
+      const dObj = draft.horario[dk];
+      const chk = el('input', { type: 'checkbox', checked: Boolean(dObj.enabled) });
+      const op = el('input', { type: 'time', value: dObj.open || '09:00' });
+      const cl = el('input', { type: 'time', value: dObj.close || '18:00' });
+      chk.addEventListener('change', () => (dObj.enabled = chk.checked));
+      op.addEventListener('change', () => (dObj.open = op.value));
+      cl.addEventListener('change', () => (dObj.close = cl.value));
+      schedWrap.appendChild(
+        el('div', { className: 'row-actions', style: 'margin-top:6px' }, [
+          el('label', { style: 'width:110px;display:inline-flex;gap:6px;align-items:center' }, [chk, el('span', { textContent: dl })]),
+          op,
+          el('span', { textContent: 'a' }),
+          cl,
+        ])
+      );
+    }
+    pCont.appendChild(schedWrap);
+
+    // Costs
+    const costsBox = el('div', { style: 'margin-top:18px' });
+    function renderCosts() {
+      clearEl(costsBox);
+      costsBox.appendChild(el('h3', { textContent: 'Costos / Servicios' }));
+      draft.costos.forEach((c, i) => {
+        const fIn = el('input', { type: 'file', accept: 'image/jpeg,image/png,image/webp' });
+        const upBtn = el('button', {
+          type: 'button',
+          className: 'btn-outline-gold',
+          textContent: 'Subir',
+          onClick: async () => {
+            if (!fIn.files?.[0]) return showToast('Selecciona una foto.', true);
+            try {
+              const comp = await compressImageFile(fIn.files[0], 1200, 0.8);
+              const fd = new FormData();
+              fd.append('slot', 'cost');
+              fd.append('file', comp);
+              const r = await apiJson(`/api/client/profile/${profile.id}/media/photo`, { method: 'POST', body: fd });
+              if (!r.ok) throw new Error(r.data.error);
+              c.photoKey = r.data.key;
+              showToast('Foto de servicio subida. Pulsa Guardar cambios.');
+              renderCosts();
+            } catch (e) {
+              showToast(e.message, true);
+            }
+          },
+        });
+        costsBox.appendChild(
+          el('div', { className: 'nip-unlock-box', style: 'margin-top:8px' }, [
+            el('div', { className: 'form-grid' }, [
+              mkIn(c.title, 'Servicio / Paquete', (v) => (c.title = v)),
+              mkIn(String(c.price ?? 0), 'Precio', (v) => (c.price = Number(v) || 0), 'number'),
+              mkIn(c.description, 'Descripción', (v) => (c.description = v)),
+            ]),
+            el('div', { className: 'row-actions', style: 'margin-top:8px' }, [
+              fIn,
+              upBtn,
+              c.photoKey ? el('span', { className: 'promo-badge', textContent: 'Foto cargada' }) : null,
+              el('button', {
+                type: 'button',
+                className: 'btn-danger',
+                textContent: 'Quitar',
+                onClick: () => {
+                  draft.costos.splice(i, 1);
+                  renderCosts();
+                },
+              }),
+            ]),
+          ])
+        );
+      });
+      costsBox.appendChild(
+        el('button', {
+          type: 'button',
+          className: 'btn-subtle',
+          style: 'margin-top:8px',
+          textContent: '+ Agregar servicio / costo',
+          onClick: () => {
+            draft.costos.push({ id: `c-${Date.now()}`, title: '', description: '', price: 0, currency: 'MXN' });
+            renderCosts();
+          },
+        })
+      );
+    }
+    renderCosts();
+    pCont.appendChild(costsBox);
+
+    // Promotions
+    const promosBox = el('div', { style: 'margin-top:18px' });
+    function renderPromos() {
+      clearEl(promosBox);
+      promosBox.appendChild(el('h3', { textContent: 'Promociones' }));
+      draft.promociones.forEach((p, i) => {
+        promosBox.appendChild(
+          el('div', { className: 'form-grid', style: 'margin-top:8px;align-items:center' }, [
+            mkIn(p.title, 'Título promoción', (v) => (p.title = v)),
+            mkIn(p.description, 'Descripción', (v) => (p.description = v)),
+            mkIn(p.validUntil || '', 'Vigencia', (v) => (p.validUntil = v), 'date'),
+            el('button', {
+              type: 'button',
+              className: 'btn-danger',
+              textContent: 'Quitar',
+              onClick: () => {
+                draft.promociones.splice(i, 1);
+                renderPromos();
+              },
+            }),
+          ])
+        );
+      });
+      promosBox.appendChild(
+        el('button', {
+          type: 'button',
+          className: 'btn-subtle',
+          style: 'margin-top:8px',
+          textContent: '+ Agregar promoción',
+          onClick: () => {
+            draft.promociones.push({ id: `p-${Date.now()}`, title: '', description: '', validUntil: '' });
+            renderPromos();
+          },
+        })
+      );
+    }
+    renderPromos();
+    pCont.appendChild(promosBox);
+
+    // Logros y Certificaciones (< 1 MB with explicit "Subir" button)
+    const logrosBox = el('div', { style: 'margin-top:18px' });
+    function renderLogros() {
+      clearEl(logrosBox);
+      logrosBox.appendChild(el('h3', { textContent: 'Logros y Certificaciones (< 1 MB)' }));
+      draft.logros.forEach((l, i) => {
+        const fIn = el('input', { type: 'file', accept: 'image/jpeg,image/png,image/webp' });
+        const upBtn = el('button', {
+          type: 'button',
+          className: 'btn-outline-gold',
+          textContent: 'Subir',
+          onClick: async () => {
+            if (!fIn.files?.[0]) return showToast('Selecciona imagen de certificado/logro.', true);
+            try {
+              const comp = await compressImageFile(fIn.files[0], 1200, 0.8);
+              const fd = new FormData();
+              fd.append('slot', 'logro');
+              fd.append('file', comp);
+              const r = await apiJson(`/api/client/profile/${profile.id}/media/photo`, { method: 'POST', body: fd });
+              if (!r.ok) throw new Error(r.data.error);
+              l.photoKey = r.data.key;
+              showToast('Certificación subida (< 1 MB). Pulsa Guardar cambios.');
+              renderLogros();
+            } catch (e) {
+              showToast(e.message, true);
+            }
+          },
+        });
+        logrosBox.appendChild(
+          el('div', { className: 'nip-unlock-box', style: 'margin-top:8px' }, [
+            el('div', { className: 'form-grid' }, [
+              mkIn(l.title, 'Título del logro o certificación', (v) => (l.title = v)),
+              mkIn(l.issuer || '', 'Institución', (v) => (l.issuer = v)),
+              mkIn(l.year || '', 'Año', (v) => (l.year = v)),
+            ]),
+            el('div', { className: 'row-actions', style: 'margin-top:8px' }, [
+              fIn,
+              upBtn,
+              l.photoKey ? el('span', { className: 'promo-badge', textContent: 'Imagen cargada' }) : null,
+              el('button', {
+                type: 'button',
+                className: 'btn-danger',
+                textContent: 'Quitar',
+                onClick: () => {
+                  draft.logros.splice(i, 1);
+                  renderLogros();
+                },
+              }),
+            ]),
+          ])
+        );
+      });
+      logrosBox.appendChild(
+        el('button', {
+          type: 'button',
+          className: 'btn-subtle',
+          style: 'margin-top:8px',
+          textContent: '+ Agregar logro / certificación',
+          onClick: () => {
+            draft.logros.push({ id: `l-${Date.now()}`, title: '', issuer: '', year: '' });
+            renderLogros();
+          },
+        })
+      );
+    }
+    renderLogros();
+    pCont.appendChild(logrosBox);
+
+    // Exclusive FAQ Accordion editor for Página Web Express
+    if (IS_WEB) {
+      const faqBox = el('div', { style: 'margin-top:18px' });
+      function renderFaq() {
+        clearEl(faqBox);
+        faqBox.appendChild(el('h3', { textContent: 'Preguntas Frecuentes (FAQ en acordeón)' }));
+        draft.faq.forEach((f, i) => {
+          faqBox.appendChild(
+            el('div', { className: 'form-grid', style: 'margin-top:8px;align-items:center' }, [
+              mkIn(f.q, 'Pregunta', (v) => (f.q = v)),
+              mkIn(f.a, 'Respuesta', (v) => (f.a = v)),
+              el('button', {
+                type: 'button',
+                className: 'btn-danger',
+                textContent: 'Quitar',
+                onClick: () => {
+                  draft.faq.splice(i, 1);
+                  renderFaq();
+                },
+              }),
+            ])
+          );
+        });
+        faqBox.appendChild(
+          el('button', {
+            type: 'button',
+            className: 'btn-subtle',
+            style: 'margin-top:8px',
+            textContent: '+ Agregar pregunta frecuente',
+            onClick: () => {
+              draft.faq.push({ q: '', a: '' });
+              renderFaq();
+            },
+          })
+        );
+      }
+      renderFaq();
+      pCont.appendChild(faqBox);
+    }
+    tabPanels.contenido = pCont;
+
+    // ---- TAB 3: ENLACES ILIMITADOS CON BOTÓN EXPLÍCITO "Subir enlace" ----
+    const pLinks = el('div', { className: 'hidden' });
+    pLinks.appendChild(
+      el('p', {
+        className: 'cost-desc',
+        textContent: 'Agrega todos los enlaces que necesites (TikTok, Facebook, YouTube, Instagram, X, LinkedIn, WhatsApp u otros) y videos externos compatibles con CSP.',
+      })
+    );
+
+    const platSel = el('select', {}, [
+      el('option', { value: 'facebook', textContent: 'Facebook' }),
+      el('option', { value: 'tiktok', textContent: 'TikTok' }),
+      el('option', { value: 'youtube', textContent: 'YouTube' }),
+      el('option', { value: 'instagram', textContent: 'Instagram' }),
+      el('option', { value: 'x', textContent: 'X (Twitter)' }),
+      el('option', { value: 'linkedin', textContent: 'LinkedIn' }),
+      el('option', { value: 'whatsapp', textContent: 'WhatsApp adicional' }),
+      el('option', { value: 'otro', textContent: 'Otro enlace web' }),
+    ]);
+    const linkLabelIn = el('input', { type: 'text', placeholder: 'Etiqueta (Ej. Mi Instagram)', maxlength: '60' });
+    const linkUrlIn = el('input', { type: 'url', placeholder: 'https://...' });
+    const btnSubirEnlace = el('button', {
+      type: 'button',
+      className: 'btn-gold',
+      textContent: 'Subir enlace',
+      onClick: async () => {
+        if (!linkUrlIn.value.trim()) return showToast('Ingresa el enlace primero.', true);
+        draft.enlaces.push({
+          id: `lnk-${Date.now()}`,
+          platform: platSel.value,
+          label: linkLabelIn.value.trim() || platSel.value.toUpperCase(),
+          url: linkUrlIn.value.trim(),
+        });
+        linkLabelIn.value = '';
+        linkUrlIn.value = '';
+        await saveDraft('Enlace subido y guardado.');
+      },
+    });
+
+    const linksListEl = el('div', { className: 'socials-row', style: 'margin:12px 0' });
+    for (const lnk of draft.enlaces) {
+      linksListEl.appendChild(
+        el('span', { className: 'social-pill' }, [
+          el('span', { textContent: `${lnk.label} (${lnk.platform})` }),
+          el('button', {
+            type: 'button',
+            className: 'link-btn link-btn-warn',
+            textContent: '×',
+            onClick: async () => {
+              draft.enlaces = draft.enlaces.filter((x) => x.id !== lnk.id);
+              await saveDraft('Enlace eliminado.');
+            },
+          }),
+        ])
+      );
+    }
+
+    // External Videos section with explicit "Subir enlace" button
+    const vidUrlIn = el('input', { type: 'url', placeholder: 'https://www.youtube.com/watch?v=... (YouTube, TikTok, Instagram, Facebook)' });
+    const vidCapIn = el('input', { type: 'text', placeholder: 'Título del video (opcional)', maxlength: '140' });
+    const btnSubirVideo = el('button', {
+      type: 'button',
+      className: 'btn-gold',
+      textContent: 'Subir enlace',
+      onClick: async () => {
+        const res = await apiJson(`/api/client/profile/${profile.id}/video`, {
+          method: 'POST',
+          body: { url: vidUrlIn.value.trim(), caption: vidCapIn.value.trim() },
+        });
+        if (!res.ok) return showToast(res.data.error || 'Enlace inválido.', true);
+        showToast('Enlace de video subido.');
+        await loadPanel();
+      },
+    });
+
+    const vidsListEl = el('div', { className: 'media-manager-grid' });
+    for (const v of profile.multimedia.videos || []) {
+      vidsListEl.appendChild(
+        el('div', { className: 'media-tile' }, [
+          el('div', { className: 'media-tile-foot' }, [
+            el('strong', { textContent: v.caption || 'Video externo' }),
+            el('span', { className: 'cost-desc', textContent: v.url }),
+            el('button', {
+              type: 'button',
+              className: 'btn-danger',
+              textContent: 'Eliminar',
+              onClick: async () => {
+                await apiJson(`/api/client/profile/${profile.id}/media/videos/${v.id}`, { method: 'DELETE' });
+                await loadPanel();
+              },
+            }),
+          ]),
+        ])
+      );
+    }
+
+    pLinks.appendChild(
+      el('div', { className: 'nip-unlock-box' }, [
+        el('h3', { textContent: 'Redes Sociales y Enlaces Ilimitados' }),
+        el('div', { className: 'form-grid' }, [platSel, linkLabelIn, linkUrlIn, btnSubirEnlace]),
+        linksListEl,
+      ])
+    );
+    pLinks.appendChild(
+      el('div', { className: 'nip-unlock-box', style: 'margin-top:14px' }, [
+        el('h3', { textContent: 'Videos Externos Embebidos' }),
+        el('div', { className: 'form-grid' }, [vidUrlIn, vidCapIn, btnSubirVideo]),
+        vidsListEl,
+      ])
+    );
+    tabPanels.enlaces = pLinks;
+
+    // ---- TAB 4: MULTIMEDIA CON BOTÓN EXPLÍCITO "Subir" EN TODAS LAS SECCIONES ----
+    const pMedia = el('div', { className: 'hidden' });
+    pMedia.appendChild(
+      el('p', {
+        className: 'cost-desc',
+        textContent: `Compresión automática en tu navegador (< 1 MB, máx. 1200×1200 px). No es obligatorio subir fotos ni videos. Cuota galería: ${profile.multimedia.galeria.length}/${profile.galeriaMax} fotos.${
+          IS_WEB ? ` Nuestras instalaciones: ${profile.multimedia.instalaciones.length}/5 fotos.` : ''
+        }`,
+      })
+    );
+
+    function createPhotoUploaderBox(title, slotName, currentUrl, maxDim, extraDeleteLogo) {
+      const fIn = el('input', { type: 'file', accept: 'image/jpeg,image/png,image/webp' });
+      const capIn = slotName === 'galeria' || slotName === 'instalaciones' ? el('input', { type: 'text', placeholder: 'Pie de foto opcional', maxlength: '140' }) : null;
+      const upBtn = el('button', {
+        type: 'button',
+        className: 'btn-gold',
+        textContent: 'Subir',
+        onClick: async () => {
+          if (!fIn.files?.[0]) return showToast('Selecciona una foto antes de pulsar Subir.', true);
+          try {
+            showToast('Comprimiendo imagen (< 1 MB, máx. 1200×1200 px)...');
+            const comp = await compressImageFile(fIn.files[0], maxDim || 1200, 0.82);
+            const fd = new FormData();
+            fd.append('slot', slotName);
+            if (capIn) fd.append('caption', capIn.value.trim());
+            fd.append('file', comp);
+            const res = await apiJson(`/api/client/profile/${profile.id}/media/photo`, { method: 'POST', body: fd });
+            if (!res.ok) throw new Error(res.data.error || 'Error al subir');
+            showToast('Fotografía subida correctamente a R2.');
+            await loadPanel();
+          } catch (e) {
+            showToast(e.message, true);
+          }
+        },
+      });
+
+      const children = [
+        el('strong', { textContent: title }),
+        currentUrl ? el('img', { src: currentUrl, alt: title, style: 'max-height:70px;border-radius:8px;margin:8px 0' }) : null,
+        el('div', { className: 'field', style: 'margin-top:6px' }, [fIn, capIn, upBtn]),
+      ];
+
+      if (extraDeleteLogo && currentUrl) {
+        children.push(
+          el('button', {
+            type: 'button',
+            className: 'btn-danger',
+            style: 'margin-top:8px',
+            textContent: 'Eliminar Logotipo',
+            onClick: async () => {
+              const ok = await showConfirmModal(
+                'Confirmar eliminación de logotipo',
+                '¿Estás seguro que desea eliminar su logotipo de su página web/tarjeta?',
+                'Sí, eliminar',
+                true
+              );
+              if (!ok) return;
+              const r = await apiJson(`/api/client/profile/${profile.id}/logo`, { method: 'DELETE' });
+              if (r.ok) {
+                showToast('Logotipo eliminado.');
+                await loadPanel();
+              }
+            },
+          })
+        );
+      }
+      return el('div', { className: 'nip-unlock-box' }, children);
+    }
+
+    pMedia.appendChild(
+      el('div', { className: 'form-grid', style: 'margin-top:10px' }, [
+        createPhotoUploaderBox('Foto de Perfil', 'foto_perfil', profile.fotoPerfilUrl, 800, false),
+        createPhotoUploaderBox('Logotipo Opcional', 'logo', profile.logoUrl, 800, true),
+        IS_WEB ? createPhotoUploaderBox('Hero Panorámico Opcional', 'hero', profile.heroUrl, 1200, false) : null,
+      ])
+    );
+
+    // Gallery uploader + grid
+    pMedia.appendChild(el('div', { style: 'margin-top:14px' }, [createPhotoUploaderBox(`Galería (${profile.multimedia.galeria.length}/${profile.galeriaMax} fotos)`, 'galeria', null, 1200, false)]));
+    const galGrid = el('div', { className: 'media-manager-grid' });
+    for (const g of profile.multimedia.galeria || []) {
+      galGrid.appendChild(
+        el('div', { className: 'media-tile' }, [
+          el('img', { src: g.url, alt: g.caption || 'Galería' }),
+          el('div', { className: 'media-tile-foot' }, [
+            el('span', { textContent: g.caption || 'Foto' }),
+            el('button', {
+              type: 'button',
+              className: 'btn-danger',
+              textContent: 'Eliminar',
+              onClick: async () => {
+                await apiJson(`/api/client/profile/${profile.id}/media/galeria/${g.id}`, { method: 'DELETE' });
+                await loadPanel();
+              },
+            }),
+          ]),
+        ])
+      );
+    }
+    pMedia.appendChild(galGrid);
+
+    // Exclusive "Nuestras instalaciones" (up to 5 photos) for Página Web Express
+    if (IS_WEB) {
+      pMedia.appendChild(
+        el('div', { style: 'margin-top:18px' }, [
+          createPhotoUploaderBox(`Nuestras instalaciones (${profile.multimedia.instalaciones.length}/5 fotos — exclusivo Página Web Express)`, 'instalaciones', null, 1200, false),
+        ])
+      );
+      const instGrid = el('div', { className: 'media-manager-grid' });
+      for (const ins of profile.multimedia.instalaciones || []) {
+        instGrid.appendChild(
+          el('div', { className: 'media-tile' }, [
+            el('img', { src: ins.url, alt: ins.caption || 'Instalaciones' }),
+            el('div', { className: 'media-tile-foot' }, [
+              el('span', { textContent: ins.caption || 'Instalación' }),
+              el('button', {
+                type: 'button',
+                className: 'btn-danger',
+                textContent: 'Eliminar',
+                onClick: async () => {
+                  await apiJson(`/api/client/profile/${profile.id}/media/instalaciones/${ins.id}`, { method: 'DELETE' });
+                  await loadPanel();
+                },
+              }),
+            ]),
+          ])
+        );
+      }
+      pMedia.appendChild(instGrid);
+    }
+    tabPanels.media = pMedia;
+
+    // ---- TAB 5: CLIENT'S OWN PAYMENT GATEWAYS (SEPARATE FROM ADMIN GLOBAL GATEWAYS) ----
+    const pPagos = el('div', { className: 'hidden' });
+    pPagos.appendChild(
+      el('p', {
+        className: 'cost-desc',
+        textContent:
+          'Agrega tus propios enlaces de cobro para que tus clientes te paguen directamente. Si dejas algún campo vacío, permanecerá oculto en tu vista pública.',
+      })
+    );
+    pPagos.appendChild(
+      el('div', { className: 'form-grid', style: 'margin-top:10px' }, [
+        el('div', { className: 'field' }, [el('label', { textContent: 'Mi PayPal (URL)' }), mkIn(draft.paypal_url, 'https://paypal.me/...', (v) => (draft.paypal_url = v), 'url')]),
+        el('div', { className: 'field' }, [el('label', { textContent: 'Mi Mercado Pago (URL de cobro)' }), mkIn(draft.mercadopago_url, 'https://link.mercadopago.com.mx/...', (v) => (draft.mercadopago_url = v), 'url')]),
+        el('div', { className: 'field' }, [el('label', { textContent: 'Mi Stripe (Payment Link URL)' }), mkIn(draft.stripe_url, 'https://buy.stripe.com/...', (v) => (draft.stripe_url = v), 'url')]),
+      ])
+    );
+    pPagos.appendChild(
+      el('div', { className: 'row-actions', style: 'margin-top:12px' }, [
+        el('button', { type: 'button', className: 'btn-gold', textContent: 'Guardar', onClick: () => saveDraft('Tus pasarelas de pago fueron guardadas.') }),
+      ])
+    );
+    tabPanels.pagos = pPagos;
+
+    // ---- TAB 6: 5 TEMAS Y VISTA PREVIA EN TIEMPO REAL ----
+    const pTemas = el('div', { className: 'hidden' });
+    const themeSelect = el('select', {});
+    for (const th of THEMES) {
+      const opt = el('option', { value: th.id, textContent: th.label });
+      if (th.id === draft.tema) opt.selected = true;
+      themeSelect.appendChild(opt);
+    }
+    const previewContainer = el('div', { className: 'preview-canvas-body' });
+
+    function renderLivePreview() {
+      clearEl(previewContainer);
+      const wrap = el('div', { className: `theme-${draft.tema}` });
+      wrap.appendChild(
+        el('div', { className: 'client-hero-black' }, [
+          profile.fotoPerfilUrl
+            ? el('img', { className: 'client-avatar', src: profile.fotoPerfilUrl, alt: draft.nombre_publico, style: 'margin:0 auto 8px;width:76px;height:76px' })
+            : el('div', { className: 'client-avatar client-avatar-fallback', textContent: draft.nombre_publico.slice(0, 2).toUpperCase(), style: 'margin:0 auto 8px;width:76px;height:76px;font-size:1.4rem' }),
+          draft.profesion_categoria ? el('p', { className: 'client-profession-label', textContent: draft.profesion_categoria }) : null,
+          el('h3', { className: 'client-public-name-gold', textContent: draft.nombre_publico }),
+          draft.eslogan ? el('p', { className: 'client-tagline', textContent: draft.eslogan }) : null,
+          el('span', { className: 'wa-top-inline', textContent: `WhatsApp +${draft.codigo_pais}${draft.telefono_principal}` }),
+        ])
+      );
+      wrap.appendChild(
+        el('div', { className: 'card-section' }, [
+          el('p', { className: 'about-paragraph', textContent: draft.quienes_somos || 'Aquí se mostrará tu descripción, horarios, costos y enlaces.' }),
+        ])
+      );
+      previewContainer.appendChild(wrap);
+    }
+    themeSelect.addEventListener('change', () => {
+      draft.tema = themeSelect.value;
+      renderLivePreview();
+    });
+    pTemas.appendChild(
+      el('div', { className: 'field', style: 'max-width:320px;margin-bottom:12px' }, [
+        el('label', { textContent: 'Elige uno de los 5 temas (encabezado negro + dorado siempre fijo):' }),
+        themeSelect,
+      ])
+    );
+    pTemas.appendChild(el('div', { className: 'preview-device-frame', style: IS_WEB ? '' : 'max-width:480px' }, [previewContainer]));
+    tabPanels.temas = pTemas;
+
+    card.appendChild(pDatos);
+    card.appendChild(pCont);
+    card.appendChild(pLinks);
+    card.appendChild(pMedia);
+    card.appendChild(pPagos);
+    card.appendChild(pTemas);
+
+    // Save + Mass Content Deletion (Soft-Delete -> Respaldo Oculto)
+    const footerActions = el('div', { className: 'row-actions', style: 'justify-content:space-between;margin-top:18px;padding-top:14px;border-top:1px solid rgba(212,175,55,0.22)' }, [
+      el('button', { type: 'button', className: 'btn-gold', textContent: 'Guardar Cambios', onClick: () => saveDraft() }),
+      data.user.role !== 'admin'
+        ? el('button', {
+            type: 'button',
+            className: 'btn-danger',
+            textContent: 'Eliminar todo mi contenido',
+            onClick: async () => {
+              const ok = await showConfirmModal(
+                'Confirmar eliminación de contenido',
+                '¿Deseas ocultar y retirar todo el contenido de tu perfil?',
+                'Sí, eliminar contenido',
+                true
+              );
+              if (!ok) return;
+              const r = await apiJson(`/api/client/profile/${profile.id}/soft-delete`, { method: 'POST' });
+              if (!r.ok) return showToast(r.data.error || 'Error', true);
+              // Exact required modal message for Soft-Delete legal backup!
+              await showAlertModal('Respaldo de Seguridad Legal', r.data.message);
+              await loadPanel();
+            },
           })
         : null,
     ]);
-
-    banner.appendChild(
-      el("div", { className: "promo-5d-copy" }, [
-        el("span", { className: "promo-5d-kicker", text: "Promoción 20% de descuento — Primeros 5 días" }),
-        el("p", {
-          className: "promo-5d-text",
-          text: "Si contratas antes de los primeros 5 días, obtendrás un 20% de descuento en cualquiera de nuestros paquetes 2x1 (Página Web + Tarjeta Virtual o Página Web + Tarjeta NFC)",
-        }),
-      ])
-    );
-    banner.appendChild(actions);
-
-    updateCountdown();
-    banner.hidden = false;
-    PROMO_TIMER_ID = setInterval(updateCountdown, 15000);
+    card.appendChild(footerActions);
+    root.appendChild(card);
   }
 
-  function renderProfiles() {
-    const container = document.getElementById("section-profiles");
-    clearNode(container);
+  /**
+   * POST-SAVE BOTTOM SECTION (STRICTLY AT THE BOTTOM, SEPARATE LINK & CLIENT-SIDE QR BLOCKS + PWA + CROSS-SELL)
+   */
+  function renderPostSaveBottom(profile, data) {
+    const root = document.getElementById('post-save-root');
+    clearEl(root);
 
-    if (!DATA.profiles || DATA.profiles.length === 0) {
-      container.appendChild(
-        el("div", { className: "card" }, [
-          el("p", { text: "Aún no tienes servicios activos en tu cuenta. Regresa a la pantalla de inicio para activar." }),
-          el("a", { className: "btn btn-gold", style: "margin-top:0.75rem;", href: "/", text: "Ir a Activación" }),
-        ])
-      );
-      return;
-    }
+    const wrap = el('section', { className: 'portal-card' });
 
-    DATA.profiles.forEach((profile) => {
-      container.appendChild(buildProfileCard(profile));
-    });
-  }
+    // Formal notice directly above Link & QR
+    wrap.appendChild(el('div', { className: 'formal-notice-box', textContent: FORMAL_NOTICE }));
 
-  function buildProfileCard(profile) {
-    const isWeb = profile.profile_type === "web";
-    const isPaused = profile.effective_status !== "active";
-    const typeLabel = isWeb ? "Página Web / Mini Sitio Web" : "Tarjeta Digital";
-
-    const card = el("article", { className: "card" });
-
-    // Aviso obligatorio desde el día 1 en prueba gratuita de 40 días + contador diario
-    if (profile.trial_banner) {
-      card.appendChild(
-        el("div", { className: "notice-bar row-wrap", style: "justify-content:space-between; margin-bottom:0.85rem;" }, [
-          el("strong", { text: profile.trial_banner }),
-          el("button", {
-            className: "btn btn-gold btn-sm",
-            type: "button",
-            text: "Renovar con NIP",
-            onClick: () => switchTopSection("renew"),
-          }),
-        ])
-      );
-    }
-
-    if (profile.countdown_banner) {
-      card.appendChild(
-        el("div", { className: "countdown-alert row-wrap", style: "justify-content:space-between;" }, [
-          el("span", { text: profile.countdown_banner }),
-          el("button", {
-            className: "btn btn-gold btn-sm",
-            type: "button",
-            text: "Renovar ahora",
-            onClick: () => switchTopSection("renew"),
-          }),
-        ])
-      );
-    }
-
-    const headerRow = el("div", { className: "row-wrap", style: "justify-content:space-between; margin-bottom:0.8rem;" }, [
-      el("div", {}, [
-        el("div", { className: "row-wrap" }, [
-          el("h2", { className: "card-title", style: "margin:0;", text: `${typeLabel}: ${profile.public_alias || profile.slug}` }),
-          el("span", { className: `badge ${isPaused ? "badge-paused" : "badge-ok"}`, text: isPaused ? "En Pausa" : "Activo" }),
-          profile.bundle_badge ? el("span", { className: "badge badge-gold", text: profile.bundle_badge }) : null,
-        ]),
-        el("small", {
-          style: "color:#a1a1aa;",
-          text: `Vence: ${profile.expires_at ? new Date(profile.expires_at).toLocaleDateString("es-MX") : "—"}`,
-        }),
-      ]),
-    ]);
-    card.appendChild(headerRow);
-
-    // Métricas anónimas (Enlace y QR + vCard — sin NFC)
-    card.appendChild(
-      el("div", { className: "row-wrap", style: "margin-bottom:0.9rem; font-size:0.85rem; color:#d4d4d8;" }, [
-        el("span", { className: "badge", text: `Visitas Enlace / QR: ${profile.visits_link_qr || 0}` }),
-        el("span", { className: "badge", text: `Descargas vCard: ${profile.vcard_downloads || 0}` }),
-      ])
-    );
-
-    if (isPaused) {
-      const waRenew = DATA.official_whatsapp
-        ? `https://wa.me/${DATA.official_whatsapp}?text=${encodeURIComponent(`Hola DIGITAL CARD, deseo renovar mi ${typeLabel} (${profile.slug}).`)}`
-        : null;
-      card.appendChild(
-        el("div", { className: "notice-bar row-wrap", style: "justify-content:space-between;" }, [
-          el("span", {
-            text:
-              profile.bundle_badge === "El año gratuito ya terminó"
-                ? "El año gratuito ya terminó. Tus datos, fotos, enlace y QR siguen intactos en Cloudflare."
-                : "Este servicio se encuentra En Pausa. Renueva con un NIP para reactivarlo.",
-          }),
-          waRenew
-            ? el("a", { className: "btn btn-ok btn-sm", href: waRenew, target: "_blank", rel: "noopener", text: "Renovar vía WhatsApp" })
-            : el("button", { className: "btn btn-gold btn-sm", type: "button", text: "Ingresar NIP", onClick: () => switchTopSection("renew") }),
-        ])
-      );
-      return card;
-    }
-
-    const subTabs = [
-      ["identidad", "Identidad, Categoría, Ubicación y Pagos"],
-      ["modulos", isWeb ? "Quiénes somos, Costos, Horario y FAQ" : "Quiénes somos, Costos y Horario"],
-      ["multimedia", isWeb ? "Galería (15), Instalaciones (5), Certif. y Videos" : "Galería (5), Certificaciones y Videos"],
-      ["reputacion", "Estrellas, Directorio y NIPs 2×"],
-    ];
-
-    const subNav = el("div", { className: "tabs-bar" });
-    const panels = {};
-    subTabs.forEach(([key, label], idx) => {
-      const b = el("button", {
-        type: "button",
-        className: `tab-btn ${idx === 0 ? "active" : ""}`,
-        text: label,
-        onClick: () => {
-          Array.from(subNav.children).forEach((c) => c.classList.remove("active"));
-          b.classList.add("active");
-          Object.entries(panels).forEach(([pk, node]) => { node.hidden = pk !== key; });
-        },
-      });
-      subNav.appendChild(b);
-      panels[key] = el("div", { hidden: idx !== 0 });
-    });
-    card.appendChild(subNav);
-
-    const socials = safeParse(profile.socials_json, {});
-    const payLinks = safeParse(profile.payment_links_json, {});
-    const coverage = safeParse(profile.coverage_states_json, []);
-    const costs = safeParse(profile.costs_json, []);
-    const promos = safeParse(profile.promotions_json, []);
-    const faqs = safeParse(profile.faq_json, []);
-    const schedule = safeParse(profile.schedule_json, { summary: "", open_hour: "09:00", close_hour: "19:00" });
-
-    const currentCat =
-      profile.categoria && ["Música y Entretenimiento", "Profesionistas y Oficios", "Otro"].includes(profile.categoria)
-        ? profile.categoria
-        : "Otro";
-
-    const form = el("form");
-
-    // Selectores sincronizados de Categoría -> Subcategoría -> Especialidad
-    const catSelect = el("select", { name: "categoria", required: true }, [
-      ["Música y Entretenimiento", "Música y Entretenimiento"],
-      ["Profesionistas y Oficios", "Profesionistas y Oficios"],
-      ["Otro", "Otro"],
-    ].map(([v, t]) => el("option", { value: v, selected: currentCat === v, text: t })));
-
-    const subcatSelect = el("select", { name: "subcategoria" });
-    const espInput = el("input", {
-      name: "especialidad",
-      type: "text",
-      value: profile.especialidad || "",
-      placeholder: ESPECIALIDAD_SUGGESTIONS[profile.subcategoria || ""] || ESPECIALIDAD_SUGGESTIONS[""],
-    });
-
-    const rebuildSubcats = (catVal, selectedSub) => {
-      clearNode(subcatSelect);
-      const opts = SUBCAT_BY_CAT[catVal] || [];
-      subcatSelect.appendChild(el("option", { value: "", text: opts.length ? "-- Selecciona subcategoría --" : "No aplica" }));
-      opts.forEach((s) => subcatSelect.appendChild(el("option", { value: s, selected: selectedSub === s, text: s })));
-      subcatSelect.disabled = opts.length === 0;
-      espInput.placeholder = ESPECIALIDAD_SUGGESTIONS[subcatSelect.value || ""] || ESPECIALIDAD_SUGGESTIONS[""];
-    };
-    rebuildSubcats(currentCat, profile.subcategoria || "");
-    catSelect.addEventListener("change", () => rebuildSubcats(catSelect.value, ""));
-    subcatSelect.addEventListener("change", () => {
-      espInput.placeholder = ESPECIALIDAD_SUGGESTIONS[subcatSelect.value || ""] || ESPECIALIDAD_SUGGESTIONS[""];
-    });
-
-    const stateSelect = el("select", { name: "estado_origen" }, [
-      el("option", { value: "", text: "-- Selecciona Estado de origen (recomendado) --" }),
-      ...MX_STATES.map((st) => el("option", { value: st, selected: (profile.estado_origen || profile.state_name) === st, text: st })),
-    ]);
-
-    const coverageSelect = el("select", { name: "coverage_states", multiple: true, size: "4" },
-      MX_STATES.map((st) => el("option", { value: st, selected: coverage.includes(st), text: st }))
-    );
-
-    const aliasInput = el("input", { name: "public_alias", type: "text", value: profile.public_alias || "", placeholder: "Ej. Dr. Carlos Méndez / Grupo Musical Sol" });
-    const profInput = el("input", { name: "profession_or_category", type: "text", value: profile.profession_or_category || "", placeholder: "Ej. Electricista Certificado / Mariachi / Abogado" });
-    const taglineInput = el("input", { name: "tagline", type: "text", value: profile.tagline || "", placeholder: "Ej. Atención profesional y presupuestos sin compromiso" });
-    const mapsInput = el("input", { name: "maps_url", type: "url", value: profile.maps_url || "", placeholder: "https://maps.app.goo.gl/... (opcional)" });
-
-    panels.identidad.appendChild(
-      el("div", { className: "form-grid" }, [
-        el("label", { className: "field", text: "Tema Visual (5 estilos compartidos)" }, [
-          el("select", { name: "theme" }, [
-            ["corporativo", "Corporativo"],
-            ["minimalista", "Minimalista"],
-            ["creativo", "Creativo"],
-            ["ejecutivo", "Ejecutivo"],
-            ["industrial", "Industrial"],
-          ].map(([v, t]) => el("option", { value: v, selected: profile.theme === v, text: t }))),
-        ]),
-        el("label", { className: "field", text: "Nombre público / Alias comercial" }, [clearableInput(aliasInput)]),
-        el("label", { className: "field", text: "Etiqueta de profesión / especialidad (arriba del nombre)" }, [clearableInput(profInput)]),
-        el("label", { className: "field", text: "Eslogan / Subtítulo" }, [clearableInput(taglineInput)]),
-        el("label", { className: "field", text: "Categoría Directorio Público * (sincronizada en 2x1)" }, [catSelect]),
-        el("label", { className: "field", text: "Subcategoría (Filtro rápido)" }, [subcatSelect]),
-        el("label", { className: "field", text: "Especialidad / Oficio" }, [clearableInput(espInput)]),
-        el("label", { className: "field", text: "Estado de origen (opcional recomendado)" }, [stateSelect]),
-        el("label", { className: "field", text: "Municipio / Ciudad (opcional — sin colonia por privacidad)" }, [
-          clearableInput(el("input", { name: "municipio", type: "text", value: profile.municipio || profile.municipality_name || "", placeholder: "Ej. Guadalajara / Monterrey" })),
-        ]),
-        el("label", { className: "field", text: "Alcance de cobertura en otros estados (opcional)" }, [coverageSelect]),
-        el("label", { className: "field", text: "Código país teléfono (E.164)" }, [
-          el("input", { name: "phone_country_code", type: "text", value: profile.phone_country_code || "52" }),
-        ]),
-        el("label", { className: "field", text: "Teléfono principal" }, [
-          clearableInput(el("input", { name: "phone_number", type: "tel", value: profile.phone_number || "", placeholder: "5512345678" })),
-        ]),
-        el("label", { className: "field", text: "WhatsApp de atención a tus clientes (sin código)" }, [
-          clearableInput(el("input", { name: "whatsapp_number", type: "tel", value: profile.whatsapp_number || "", placeholder: "5512345678" })),
-        ]),
-        el("label", { className: "field", text: "Correo público (opcional)" }, [
-          clearableInput(el("input", { name: "email_public", type: "email", value: profile.email_public || "", placeholder: "contacto@negocio.com" })),
-        ]),
-        el("label", { className: "field", text: "Enlace oficial Google Maps (opcional)" }, [clearableInput(mapsInput)]),
-        isWeb
-          ? el("label", { className: "field", text: "Texto Botón Hero (CTA)" }, [
-              clearableInput(el("input", { name: "hero_cta_text", type: "text", value: profile.hero_cta_text || "", placeholder: "Ej. Cotizar por WhatsApp" })),
-            ])
-          : null,
-        isWeb
-          ? el("label", { className: "field", text: "Enlace Botón Hero (opcional)" }, [
-              clearableInput(el("input", { name: "hero_cta_url", type: "url", value: profile.hero_cta_url || "", placeholder: "https://..." })),
-            ])
-          : null,
-      ])
-    );
-
-    // Pasarelas de pago PROPIAS del cliente (opcionales; si quedan vacías se ocultan en su tarjeta/web)
-    panels.identidad.appendChild(el("h4", { className: "card-title", style: "margin-top:1rem;", text: "Tus Pasarelas de Pago Propias (Opcionales — vacías se ocultan en tu tarjeta/web)" }));
-    panels.identidad.appendChild(
-      el("div", { className: "form-grid" }, [
-        el("label", { className: "field", text: "Tu enlace PayPal (opcional)" }, [
-          clearableInput(el("input", { name: "pay_paypal", type: "url", value: payLinks.paypal || "", placeholder: "https://www.paypal.me/tu-negocio" })),
-        ]),
-        el("label", { className: "field", text: "Tu enlace Mercado Pago (opcional)" }, [
-          clearableInput(el("input", { name: "pay_mercadopago", type: "url", value: payLinks.mercadopago || "", placeholder: "https://mpago.la/..." })),
-        ]),
-        el("label", { className: "field", text: "Tu enlace Stripe (opcional)" }, [
-          clearableInput(el("input", { name: "pay_stripe", type: "url", value: payLinks.stripe || "", placeholder: "https://buy.stripe.com/..." })),
-        ]),
-      ])
-    );
-
-    // Redes sociales
-    panels.identidad.appendChild(el("h4", { className: "card-title", style: "margin-top:1rem;", text: "Redes Sociales (las vacías se ocultan)" }));
-    panels.identidad.appendChild(
-      el("div", { className: "form-grid" }, [
-        ["facebook", "Facebook", "https://facebook.com/..."],
-        ["tiktok", "TikTok", "https://tiktok.com/@..."],
-        ["youtube", "YouTube", "https://youtube.com/@..."],
-        ["instagram", "Instagram", "https://instagram.com/..."],
-        ["x", "X (Twitter)", "https://x.com/..."],
-        ["linkedin", "LinkedIn", "https://linkedin.com/in/..."],
-      ].map(([k, lbl, ph]) =>
-        el("label", { className: "field", text: lbl }, [
-          clearableInput(el("input", { name: `social_${k}`, type: "url", value: socials[k] || "", placeholder: ph })),
-        ])
-      ))
-    );
-
-    panels.identidad.appendChild(
-      el("div", { className: "row-wrap", style: "margin-top:0.85rem;" }, [
-        el("label", { className: "row-wrap" }, [
-          el("input", { name: "show_floating_whatsapp", type: "checkbox", checked: Number(profile.show_floating_whatsapp) !== 0 }),
-          el("span", { text: "Mostrar botón flotante de WhatsApp" }),
-        ]),
-        el("label", { className: "row-wrap" }, [
-          el("input", { name: "show_visit_counter", type: "checkbox", checked: Number(profile.show_visit_counter) === 1 }),
-          el("span", { text: "Mostrar contador público de visitas" }),
-        ]),
-      ])
-    );
-
-    // TAB 2: Quiénes somos, Horario, Costos, Promociones y FAQ
-    panels.modulos.appendChild(
-      el("div", { className: "form-grid" }, [
-        el("label", { className: "field", style: "grid-column:1/-1;", text: "Quiénes somos / Descripción profesional" }, [
-          clearableInput(
-            el("textarea", {
-              name: "about_text",
-              rows: "4",
-              placeholder: "Ej. Más de 10 años ofreciendo asesoría profesional con atención personalizada...",
-              text: profile.about_text || "",
-            })
-          ),
-        ]),
-        el("label", { className: "field", text: "Horario (texto resumen)" }, [
-          clearableInput(el("input", { name: "schedule_summary", type: "text", value: schedule.summary || "", placeholder: "Lun a Sáb 09:00 - 19:00" })),
-        ]),
-        el("label", { className: "field", text: "Hora apertura (HH:MM)" }, [
-          el("input", { name: "schedule_open", type: "text", value: schedule.open_hour || "09:00", placeholder: "09:00" }),
-        ]),
-        el("label", { className: "field", text: "Hora cierre (HH:MM)" }, [
-          el("input", { name: "schedule_close", type: "text", value: schedule.close_hour || "19:00", placeholder: "19:00" }),
-        ]),
-        el("label", { className: "field", style: "grid-column:1/-1;", text: "Costos / Servicios (un servicio por línea: Nombre | Precio | Descripción)" }, [
-          el("textarea", {
-            name: "costs_lines",
-            rows: "4",
-            placeholder: "Ej. Consulta general | $500 MXN | Evaluación completa de 45 minutos",
-            text: costs.map((c) => `${c.title || ""} | ${c.price || ""} | ${c.description || ""}`).join("\n"),
-          }),
-        ]),
-        el("label", { className: "field", style: "grid-column:1/-1;", text: "Promociones vigentes (una por línea)" }, [
-          el("textarea", {
-            name: "promos_lines",
-            rows: "3",
-            placeholder: "Ej. 15% de descuento mencionando nuestra tarjeta digital",
-            text: promos.map((p) => (typeof p === "string" ? p : p.title || "")).join("\n"),
-          }),
-        ]),
-        isWeb
-          ? el("label", { className: "field", style: "grid-column:1/-1;", text: "Preguntas Frecuentes — FAQ Web (Pregunta | Respuesta)" }, [
-              el("textarea", {
-                name: "faq_lines",
-                rows: "4",
-                placeholder: "Ej. ¿Emiten factura? | Sí, emitimos CFDI 4.0 el mismo día.",
-                text: faqs.map((f) => `${f.q || ""} | ${f.a || ""}`).join("\n"),
-              }),
-            ])
-          : null,
-      ])
-    );
-
-    // TAB 3: Multimedia R2
-    panels.multimedia.appendChild(buildMediaManager(profile, isWeb));
-
-    // TAB 4: Estrellas, Directorio Público y Generador de NIPs 2×
-    const revToggle = el("input", { name: "reviews_enabled", type: "checkbox", checked: Number(profile.reviews_enabled) === 1 });
-    const nipResultBox = el("div", { style: "margin-top:0.6rem;" });
-    panels.reputacion.appendChild(
-      el("div", { style: "display:flex; flex-direction:column; gap:0.85rem;" }, [
-        el("label", { className: "legal-item" }, [
-          revToggle,
-          el("span", {
-            text: `Activar calificación por estrellas (1 a 5). Al activarlo en Tarjeta Digital o Página Web, autorizas tu visibilidad en /directorio según el modo global actual (${DATA.modo_monetizacion === "pago" ? "Suscripción / Pago" : "Gratuito"}).`,
-          }),
-        ]),
-        el("div", { className: "card", style: "background:#09090c;" }, [
-          el("h4", { className: "card-title", text: "Generador de NIPs de Servicio Contratado (Voto 2× — Cliente con NIP)" }),
-          el("p", {
-            style: "font-size:0.84rem; color:#d4d4d8; margin-bottom:0.65rem;",
-            text: "Genera un código de un solo uso para clientes que contrataron tu servicio. Su opinión llevará la etiqueta 'Cliente con NIP' y valdrá doble (2×).",
-          }),
-          el("button", {
-            className: "btn btn-gold btn-sm",
-            type: "button",
-            text: "+ Generar NIP de Servicio Contratado",
+    // 1) SEPARATE BLOCK: PUBLIC LINK with independent "Copiar" and "Compartir" buttons
+    wrap.appendChild(
+      el('div', { className: 'post-save-block' }, [
+        el('h3', { textContent: '1. Tu Enlace Público Definitivo' }),
+        el('p', { className: 'mono-copy', textContent: profile.publicUrl }),
+        el('div', { className: 'row-actions', style: 'margin-top:10px' }, [
+          el('button', {
+            type: 'button',
+            className: 'btn-gold',
+            textContent: 'Copiar',
             onClick: async () => {
-              try {
-                const res = await api(`/api/client/profiles/${profile.id}/service-nip`, { method: "POST" });
-                clearNode(nipResultBox);
-                nipResultBox.appendChild(
-                  el("div", { className: "row-wrap" }, [
-                    el("code", { style: "font-size:1.05rem; color:#f8e28c;", text: res.code }),
-                    el("a", {
-                      className: "btn btn-ok btn-sm",
-                      href: res.whatsapp_share_url,
-                      target: "_blank",
-                      rel: "noopener noreferrer",
-                      text: "Enviar NIP por WhatsApp",
-                    }),
-                  ])
-                );
-                toast(`NIP de servicio generado: ${res.code}`);
-              } catch (e) {
-                toast(e.message);
-              }
+              await navigator.clipboard.writeText(profile.publicUrl).catch(() => {});
+              showToast('Enlace copiado exactamente como se muestra.');
             },
           }),
-          nipResultBox,
-        ]),
-      ])
-    );
-
-    Object.values(panels).forEach((p) => form.appendChild(p));
-    form.appendChild(
-      el("div", { style: "margin-top:1rem;", className: "row-wrap" }, [
-        el("button", { className: "btn btn-gold", type: "submit", text: "Aceptar y Guardar" }),
-      ])
-    );
-
-    form.addEventListener("submit", async (ev) => {
-      ev.preventDefault();
-      const fd = new FormData(form);
-      const selectedCoverage = Array.from(coverageSelect.selectedOptions).map((o) => o.value);
-      const parseLines = (txt) =>
-        String(txt || "")
-          .split("\n")
-          .map((l) => l.trim())
-          .filter(Boolean);
-
-      const costsArr = parseLines(fd.get("costs_lines")).map((line) => {
-        const [title, price, description] = line.split("|").map((s) => s.trim());
-        return { title: title || "", price: price || "", description: description || "" };
-      });
-      const promosArr = parseLines(fd.get("promos_lines"));
-      const faqArr = parseLines(fd.get("faq_lines")).map((line) => {
-        const [q, a] = line.split("|").map((s) => s.trim());
-        return { q: q || "", a: a || "" };
-      });
-
-      const payload = {
-        theme: fd.get("theme"),
-        public_alias: fd.get("public_alias"),
-        profession_or_category: fd.get("profession_or_category"),
-        tagline: fd.get("tagline"),
-        categoria: fd.get("categoria"),
-        subcategoria: fd.get("subcategoria"),
-        especialidad: fd.get("especialidad"),
-        estado_origen: fd.get("estado_origen"),
-        municipio: fd.get("municipio"),
-        coverage_states: selectedCoverage,
-        phone_country_code: fd.get("phone_country_code"),
-        phone_number: fd.get("phone_number"),
-        whatsapp_country_code: fd.get("phone_country_code"),
-        whatsapp_number: fd.get("whatsapp_number"),
-        email_public: fd.get("email_public"),
-        maps_url: fd.get("maps_url"),
-        hero_cta_text: fd.get("hero_cta_text"),
-        hero_cta_url: fd.get("hero_cta_url"),
-        about_text: fd.get("about_text"),
-        schedule: {
-          summary: fd.get("schedule_summary"),
-          open_hour: fd.get("schedule_open"),
-          close_hour: fd.get("schedule_close"),
-        },
-        costs: costsArr,
-        promotions: promosArr,
-        faq: faqArr,
-        payment_links: {
-          paypal: fd.get("pay_paypal"),
-          mercadopago: fd.get("pay_mercadopago"),
-          stripe: fd.get("pay_stripe"),
-        },
-        socials: {
-          facebook: fd.get("social_facebook"),
-          tiktok: fd.get("social_tiktok"),
-          youtube: fd.get("social_youtube"),
-          instagram: fd.get("social_instagram"),
-          x: fd.get("social_x"),
-          linkedin: fd.get("social_linkedin"),
-          whatsapp: fd.get("whatsapp_number"),
-        },
-        show_floating_whatsapp: form.elements.show_floating_whatsapp.checked,
-        show_visit_counter: form.elements.show_visit_counter.checked,
-        reviews_enabled: revToggle.checked,
-      };
-
-      try {
-        const res = await api(`/api/client/profiles/${profile.id}`, { method: "PUT", json: payload });
-        ACCEPTED_QR_PROFILES.add(profile.id);
-        toast("¡Listo! Tu enlace permanente y código QR aparecieron en la parte inferior.");
-        if (res.soft_delete_notice) {
-          openModal("Respaldo Legal y Auditoría (Soft-Delete)", el("p", { text: res.soft_delete_notice }));
-        }
-        await loadDashboard();
-        document.getElementById(`qr-result-${profile.id}`)?.scrollIntoView({ behavior: "smooth", block: "center" });
-      } catch (e) {
-        toast(e.message);
-      }
-    });
-
-    card.appendChild(form);
-
-    // Bloque inferior de Enlace y Código QR: aparece abajo en todos los paquetes al hacer clic en "Aceptar y Guardar"
-    const qrResultCard = el(
-      "div",
-      {
-        id: `qr-result-${profile.id}`,
-        className: "card",
-        style: "margin-top:1.1rem; background:#0a0a0d; border-color:#d4af37;",
-        hidden: !ACCEPTED_QR_PROFILES.has(profile.id),
-      },
-      [
-        el("h3", { className: "card-title", text: `Tu Enlace y Código QR (${typeLabel})` }),
-        el("div", { className: "row-wrap", style: "gap:1rem; align-items:center;" }, [
-          el("img", {
-            src: profile.qr_svg_url,
-            alt: `Código QR ${profile.slug}`,
-            style: "width:150px; height:150px; background:#ffffff; padding:8px; border-radius:10px;",
-          }),
-          el("div", { style: "display:flex; flex-direction:column; gap:0.6rem; flex:1; min-width:220px;" }, [
-            el("code", { style: "color:#f8e28c; word-break:break-all;", text: profile.public_url }),
-            el("div", { className: "row-wrap" }, [
-              el("a", {
-                className: "btn btn-gold btn-sm",
-                href: profile.public_url,
-                target: "_blank",
-                rel: "noopener noreferrer",
-                text: "Abrir Vista Pública",
-              }),
-              el("button", {
-                className: "btn btn-sm",
-                type: "button",
-                text: "Copiar enlace",
-                onClick: async () => {
-                  try {
-                    await navigator.clipboard.writeText(profile.public_url);
-                    toast("Enlace copiado al portapapeles.");
-                  } catch {
-                    toast(profile.public_url);
-                  }
-                },
-              }),
-              el("a", {
-                className: "btn btn-sm",
-                href: profile.qr_svg_url,
-                download: `qr-${profile.slug}.svg`,
-                text: "Descargar QR SVG",
-              }),
-              el("button", {
-                className: "btn btn-sm",
-                type: "button",
-                text: "Descargar QR PNG",
-                onClick: () => downloadQrPng(profile.qr_svg_url, `qr-${profile.slug}.png`),
-              }),
-            ]),
-          ]),
-        ]),
-      ]
-    );
-    card.appendChild(qrResultCard);
-
-    return card;
-  }
-
-  function buildMediaManager(profile, isWeb) {
-    const wrap = el("div", { style: "display:flex; flex-direction:column; gap:1rem;" });
-
-    const uploadAction = async (slot, file, caption = "") => {
-      try {
-        const comp = await compressImageCanvas(file, 1200);
-        const fd = new FormData();
-        fd.append("slot", slot);
-        fd.append("caption", caption);
-        fd.append("file", comp);
-        await api(`/api/client/profiles/${profile.id}/upload`, { method: "POST", formData: fd });
-        toast("Imagen comprimida (<1 MB) y subida a Cloudflare R2.");
-        await loadDashboard();
-      } catch (e) {
-        toast(e.message);
-      }
-    };
-
-    const makeFileBtn = (label, slot) => {
-      const inp = el("input", {
-        type: "file",
-        accept: "image/webp,image/jpeg,image/png",
-        hidden: true,
-        onChange: async (ev) => {
-          const f = ev.target.files?.[0];
-          if (f) await uploadAction(slot, f);
-          ev.target.value = "";
-        },
-      });
-      return el("label", { className: "btn btn-sm" }, [label, inp]);
-    };
-
-    wrap.appendChild(
-      el("div", { className: "row-wrap" }, [
-        makeFileBtn("Subir Foto de Perfil (<1 MB)", "profile_photo"),
-        makeFileBtn("Subir Logotipo (<1 MB)", "logo"),
-        profile.logo_key
-          ? el("button", {
-              className: "btn btn-danger btn-sm",
-              type: "button",
-              text: "Eliminar Logotipo",
-              onClick: () =>
-                openModal("Confirmar eliminación de logotipo", [
-                  el("p", { text: "¿Estás seguro que desea eliminar su logotipo de su página web/tarjeta?" }),
-                  el("div", { className: "row-wrap" }, [
-                    el("button", {
-                      className: "btn btn-danger",
-                      type: "button",
-                      text: "Sí, eliminar logotipo",
-                      onClick: async () => {
-                        await api(`/api/client/profiles/${profile.id}/logo`, { method: "DELETE" });
-                        closeModal();
-                        toast("Logotipo eliminado.");
-                        await loadDashboard();
-                      },
-                    }),
-                    el("button", { className: "btn", type: "button", text: "Cancelar", onClick: closeModal }),
-                  ]),
-                ]),
-            })
-          : null,
-        isWeb ? makeFileBtn("Subir Portada Hero Panorámica (<1 MB)", "hero_image") : null,
-      ])
-    );
-
-    const galleryMax = isWeb ? 15 : 5;
-    const certCaptionInput = el("input", {
-      type: "text",
-      placeholder: "Agrega aquí tus cédulas profesionales, diplomas, cursos, licencias o reconocimientos (opcional)",
-      style: "max-width:460px;",
-    });
-
-    wrap.appendChild(
-      el("div", { className: "row-wrap" }, [
-        makeFileBtn(`+ Agregar Foto a Galería (máx ${galleryMax})`, "gallery"),
-        isWeb ? makeFileBtn("+ Foto Nuestras Instalaciones (máx 5)", "facilities") : null,
-      ])
-    );
-
-    const certFileInput = el("input", {
-      type: "file",
-      accept: "image/webp,image/jpeg,image/png",
-      hidden: true,
-      onChange: async (ev) => {
-        const f = ev.target.files?.[0];
-        if (f) await uploadAction("certifications", f, certCaptionInput.value);
-        ev.target.value = "";
-      },
-    });
-    wrap.appendChild(
-      el("div", { className: "row-wrap" }, [
-        clearableInput(certCaptionInput),
-        el("label", { className: "btn btn-sm" }, ["+ Subir Logro / Certificación (<1 MB)", certFileInput]),
-      ])
-    );
-
-    const videoUrlInput = el("input", {
-      type: "url",
-      placeholder: "URL de video externo (YouTube, TikTok, Instagram o Facebook)",
-      style: "max-width:380px;",
-    });
-    wrap.appendChild(
-      el("div", { className: "row-wrap" }, [
-        clearableInput(videoUrlInput),
-        el("button", {
-          className: "btn btn-gold btn-sm",
-          type: "button",
-          text: "+ Incrustar Video Externo",
-          onClick: async () => {
-            if (!videoUrlInput.value.trim()) return;
-            try {
-              await api(`/api/client/profiles/${profile.id}/video`, { method: "POST", json: { url: videoUrlInput.value } });
-              videoUrlInput.value = "";
-              toast("Video externo agregado.");
-              await loadDashboard();
-            } catch (e) {
-              toast(e.message);
-            }
-          },
-        }),
-      ])
-    );
-
-    const grid = el("div", { className: "media-grid" });
-    (profile.media || []).forEach((m) => {
-      grid.appendChild(
-        el("div", { className: "media-item" }, [
-          m.image_url
-            ? el("img", { src: m.image_url, alt: m.caption || m.media_type })
-            : el("div", { style: "padding:1.2rem 0.5rem; text-align:center; color:#f8e28c;", text: "Video Embed" }),
-          el("small", { style: "color:#a1a1aa;", text: `${m.media_type}${m.caption ? ` — ${m.caption}` : ""}` }),
-          el("button", {
-            className: "btn btn-danger btn-sm",
-            type: "button",
-            text: "Quitar",
+          el('button', {
+            type: 'button',
+            className: 'btn-outline-gold',
+            textContent: 'Compartir',
             onClick: async () => {
-              const res = await api(`/api/client/profiles/${profile.id}/media/${m.id}`, { method: "DELETE" });
-              if (res.soft_delete_notice) {
-                openModal("Respaldo Legal y Auditoría (Soft-Delete)", el("p", { text: res.soft_delete_notice }));
+              if (navigator.share) {
+                await navigator.share({ title: profile.nombre_publico, text: profile.nombre_publico, url: profile.publicUrl }).catch(() => {});
               } else {
-                toast("Elemento ocultado del perfil.");
+                window.open(`https://wa.me/?text=${encodeURIComponent(`${profile.nombre_publico} — ${profile.publicUrl}`)}`, '_blank', 'noopener');
               }
-              await loadDashboard();
             },
+          }),
+        ]),
+      ])
+    );
+
+    // 2) SEPARATE BLOCK: CLIENT-SIDE QR (HTML5 Canvas — zero Worker load!) with independent "Copiar", "Compartir" & "Imprimir"
+    const qrCanvas = el('canvas', { className: 'qr-canvas-box', 'aria-label': `Código QR de ${profile.slug_final}` });
+    window.DCQR.renderToCanvas(qrCanvas, profile.publicUrl, 520);
+
+    wrap.appendChild(
+      el('div', { className: 'post-save-block' }, [
+        el('h3', { textContent: '2. Tu Código QR de Acceso Directo' }),
+        qrCanvas,
+        el('div', { className: 'row-actions', style: 'margin-top:10px' }, [
+          el('button', {
+            type: 'button',
+            className: 'btn-gold',
+            textContent: 'Copiar',
+            onClick: async () => {
+              const mode = await window.DCQR.copyQrImage(profile.publicUrl);
+              showToast(mode === 'copied' ? 'Imagen del código QR copiada.' : 'Código QR descargado como PNG.');
+            },
+          }),
+          el('button', {
+            type: 'button',
+            className: 'btn-outline-gold',
+            textContent: 'Compartir',
+            onClick: async () => {
+              await window.DCQR.shareQrImage(profile.publicUrl, profile.nombre_publico);
+            },
+          }),
+          el('button', {
+            type: 'button',
+            className: 'btn-subtle',
+            textContent: 'Imprimir',
+            onClick: () => window.DCQR.printQrImage(profile.publicUrl, profile.nombre_publico),
+          }),
+        ]),
+      ])
+    );
+
+    // First-save visible PWA installation prompt right after getting Link & QR
+    if (justCreatedProfile) {
+      wrap.appendChild(
+        el('div', { className: 'trial-banner', style: 'margin-top:14px' }, [
+          el('div', {}, [
+            el('strong', { textContent: `Acceso directo en tu celular (${PRODUCT_TITLE})` }),
+            el('div', { className: 'cost-desc', textContent: 'Agrega tu panel a la pantalla de inicio para entrar con un toque.' }),
+          ]),
+          el('button', {
+            type: 'button',
+            className: 'btn-gold',
+            textContent: 'Agregar a inicio',
+            onClick: () => triggerPwaInstall(PRODUCT_TITLE),
           }),
         ])
       );
+      justCreatedProfile = false;
+    }
+
+    // Cross-sell invitation directly below Link & QR (when user doesn't have the other product yet, or for quick jump)
+    const inviteText = IS_WEB
+      ? '¿Deseas crear tu Digital Card aquí gratuita con tus datos ya existentes?'
+      : '¿Deseas crear tu Página Web Express aquí gratuita con tus datos ya existentes?';
+    const targetCreateUrl = IS_WEB ? '/panel?prefill=1' : '/paginaweb/panel?prefill=1';
+
+    wrap.appendChild(
+      el('div', { className: 'post-save-block', style: 'text-align:center' }, [
+        el('p', { style: 'margin:0 0 12px;font-weight:700;color:#f3d479', textContent: inviteText }),
+        el('a', {
+          className: 'btn-gold',
+          href: data.hasBothProducts ? (IS_WEB ? '/panel' : '/paginaweb/panel') : targetCreateUrl,
+          textContent: data.hasBothProducts ? (IS_WEB ? 'Ir a mi Digital Card' : 'Ir a mi Página Web Express') : 'Crear ahora',
+        }),
+      ])
+    );
+
+    root.appendChild(wrap);
+  }
+
+  document.addEventListener('DOMContentLoaded', () => {
+    document.getElementById('close-doc-reader').addEventListener('click', () => document.getElementById('modal-doc-reader').close());
+    document.getElementById('btn-pwa-fixed').addEventListener('click', () => triggerPwaInstall(PRODUCT_TITLE));
+    document.getElementById('btn-logout').addEventListener('click', async () => {
+      await apiJson('/api/auth/logout', { method: 'POST' });
+      window.location.href = IS_WEB ? '/paginaweb' : '/';
     });
-    wrap.appendChild(grid);
-    return wrap;
-  }
-
-  function bindRenewForm() {
-    document.getElementById("form-renew-nip").addEventListener("submit", async (ev) => {
-      ev.preventDefault();
-      const code = document.getElementById("input-renew-nip").value.trim();
-      if (!code) return;
-      try {
-        await api("/api/client/renew", { method: "POST", json: { nip_code: code } });
-        document.getElementById("input-renew-nip").value = "";
-        toast("¡Renovación aplicada con éxito! Vigencia actualizada en Cloudflare D1.");
-        await loadDashboard();
-        switchTopSection("profiles");
-      } catch (e) {
-        toast(e.message);
-      }
-    });
-  }
-
-  function bindAdsForm() {
-    document.getElementById("form-ad-request").addEventListener("submit", async (ev) => {
-      ev.preventDefault();
-      if (!document.getElementById("chk-ads-terms").checked) {
-        return toast("Debes aceptar los Términos y Condiciones de Publicidad.");
-      }
-      const fd = new FormData(ev.target);
-      fd.append("terms_accepted", "true");
-      const fileInp = document.getElementById("input-ad-banner");
-      if (fileInp.files?.[0]) {
-        try {
-          const comp = await compressImageCanvas(fileInp.files[0], 1200);
-          fd.append("file", comp);
-        } catch (e) {
-          return toast(e.message);
-        }
-      }
-      try {
-        await api("/api/client/ads/request", { method: "POST", formData: fd });
-        ev.target.reset();
-        toast("Solicitud de anuncio enviada al Administrador Maestro.");
-      } catch (e) {
-        toast(e.message);
-      }
-    });
-  }
-
-  function safeParse(raw, fallback) {
-    try { return raw ? JSON.parse(raw) : fallback; } catch { return fallback; }
-  }
-
-  boot().catch((e) => toast(e.message));
+    loadPanel();
+  });
 })();

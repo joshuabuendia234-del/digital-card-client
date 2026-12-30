@@ -1,322 +1,355 @@
-import type { ClientSessionUser } from "../types";
-import { base64UrlDecode, base64UrlEncode, hmacSign, hmacVerify, randomToken, sha256Hex } from "./security";
-import { addDaysIso, logStructured, nowIso } from "./utils";
+import type { Env, ProductoTipo, UserRow } from '../types';
+import { hmacSha256Hex, sha256Hex, timingSafeEqualHex } from './security';
 
-const SESSION_COOKIE_NAME = "dc_sso_session";
-const PENDING_GOOGLE_COOKIE = "dc_pending_google";
-const OAUTH_STATE_COOKIE = "dc_client_oauth_state";
-const SESSION_TTL_DAYS = 14;
+// Exact shared SSO cookie across .waltermediastudio.com (90 days persistent)
+const SESSION_COOKIE_NAME = 'dc_sso_session';
+const OAUTH_STATE_COOKIE = 'dc_oauth_state';
+const SESSION_TTL_SECONDS = 60 * 60 * 24 * 90;
 
-export interface PendingGoogleIdentity {
-  sub: string;
-  email: string;
-  name: string;
-  exp: number;
+function b64uEncode(str: string): string {
+  return btoa(str).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
 }
 
-export function parseCookies(request: Request): Record<string, string> {
-  const header = request.headers.get("Cookie") || "";
-  const result: Record<string, string> = {};
-  for (const part of header.split(";")) {
-    const idx = part.indexOf("=");
-    if (idx === -1) continue;
-    const key = part.slice(0, idx).trim();
-    const val = part.slice(idx + 1).trim();
-    if (key) result[key] = decodeURIComponent(val);
-  }
-  return result;
-}
-
-export function buildCookieString(
-  name: string,
-  value: string,
-  requestUrl: URL,
-  env: Env,
-  maxAgeSeconds: number,
-  sharedSso = false
-): string {
-  const isHttps = requestUrl.protocol === "https:";
-  const host = requestUrl.hostname;
-  const parts = [
-    `${name}=${encodeURIComponent(value)}`,
-    "Path=/",
-    "HttpOnly",
-    "SameSite=Lax",
-    `Max-Age=${maxAgeSeconds}`,
-  ];
-  if (isHttps) parts.push("Secure");
-  if (sharedSso && env.SSO_COOKIE_DOMAIN && host.endsWith(env.SSO_COOKIE_DOMAIN.replace(/^\./, ""))) {
-    parts.push(`Domain=${env.SSO_COOKIE_DOMAIN}`);
-  }
-  return parts.join("; ");
-}
-
-export function startClientGoogleOAuth(request: Request, env: Env, returnTo: string): Response {
-  if (!env.GOOGLE_CLIENT_ID || !env.GOOGLE_CLIENT_SECRET) {
-    return new Response("Secretos GOOGLE_CLIENT_ID y GOOGLE_CLIENT_SECRET no configurados en Cloudflare.", {
-      status: 500,
-    });
-  }
-  const reqUrl = new URL(request.url);
-  const nonce = randomToken(18);
-  const safeReturn = returnTo.startsWith("/") ? returnTo : "/panel";
-  const statePayload = base64UrlEncode(new TextEncoder().encode(JSON.stringify({ nonce, returnTo: safeReturn })));
-  const redirectUri = `${env.CLIENT_BASE_URL || reqUrl.origin}/auth/google/callback`;
-
-  const authUrl = new URL("https://accounts.google.com/o/oauth2/v2/auth");
-  authUrl.searchParams.set("client_id", env.GOOGLE_CLIENT_ID);
-  authUrl.searchParams.set("redirect_uri", redirectUri);
-  authUrl.searchParams.set("response_type", "code");
-  authUrl.searchParams.set("scope", "openid email profile");
-  authUrl.searchParams.set("state", statePayload);
-  authUrl.searchParams.set("prompt", "select_account");
-
-  const headers = new Headers();
-  headers.set("Location", authUrl.toString());
-  headers.append("Set-Cookie", buildCookieString(OAUTH_STATE_COOKIE, nonce, reqUrl, env, 600, false));
-  return new Response(null, { status: 302, headers });
-}
-
-export async function createSessionCookieForUser(
-  requestUrl: URL,
-  env: Env,
-  user: { id: string; email: string; role: string }
-): Promise<string> {
-  if (!env.SESSION_SECRET) throw new Error("Falta secreto SESSION_SECRET en Cloudflare.");
-  const now = nowIso();
-  const rawToken = randomToken(32);
-  const tokenHash = await sha256Hex(rawToken);
-  const expiresAt = addDaysIso(now, SESSION_TTL_DAYS);
-
-  await env.digital
-    .prepare("INSERT INTO sessions (token_hash, user_id, email, role, expires_at, created_at) VALUES (?, ?, ?, ?, ?, ?)")
-    .bind(tokenHash, user.id, user.email, user.role, expiresAt, now)
-    .run();
-
-  const payloadB64 = base64UrlEncode(
-    new TextEncoder().encode(
-      JSON.stringify({
-        sid: rawToken,
-        uid: user.id,
-        email: user.email,
-        role: user.role,
-        exp: Math.floor(new Date(expiresAt).getTime() / 1000),
-      })
-    )
-  );
-  const sig = await hmacSign(payloadB64, env.SESSION_SECRET);
-  return buildCookieString(SESSION_COOKIE_NAME, `${payloadB64}.${sig}`, requestUrl, env, SESSION_TTL_DAYS * 86400, true);
-}
-
-/**
- * Callback OAuth 2.0:
- * - Si el usuario YA existe y completó registro en D1, inicia sesión SSO de inmediato y redirige a /panel (o returnTo).
- * - Si el usuario es NUEVO (no ha pulsado "Aceptar"), NO crea registros en D1 todavía:
- *   emite una cookie temporal firmada `dc_pending_google` (válida 45 min) para que llene sus datos
- *   y marque las 4 casillas legales. Si abandona, D1 queda 100% limpio sin alteraciones ni cargos.
- */
-export async function handleClientGoogleCallback(request: Request, env: Env): Promise<Response> {
-  if (!env.GOOGLE_CLIENT_ID || !env.GOOGLE_CLIENT_SECRET || !env.SESSION_SECRET) {
-    return new Response("Secretos OAuth/SESSION no configurados.", { status: 500 });
-  }
-  const reqUrl = new URL(request.url);
-  const code = reqUrl.searchParams.get("code");
-  const stateParam = reqUrl.searchParams.get("state");
-  const cookies = parseCookies(request);
-
-  if (!code || !stateParam || !cookies[OAUTH_STATE_COOKIE]) {
-    return new Response("Estado OAuth inválido o expirado.", { status: 400 });
-  }
-
-  const decodedStateBytes = base64UrlDecode(stateParam);
-  if (!decodedStateBytes) return new Response("Estado OAuth corrupto.", { status: 400 });
-  let stateObj: { nonce: string; returnTo: string };
+function b64uDecode(b64u: string): string | null {
   try {
-    stateObj = JSON.parse(new TextDecoder().decode(decodedStateBytes));
-  } catch {
-    return new Response("Estado OAuth inválido.", { status: 400 });
-  }
-
-  if (stateObj.nonce !== cookies[OAUTH_STATE_COOKIE]) {
-    return new Response("Validación CSRF OAuth fallida.", { status: 403 });
-  }
-
-  const redirectUri = `${env.CLIENT_BASE_URL || reqUrl.origin}/auth/google/callback`;
-  const tokenRes = await fetch("https://oauth2.googleapis.com/token", {
-    method: "POST",
-    headers: { "Content-Type": "application/x-www-form-urlencoded" },
-    body: new URLSearchParams({
-      code,
-      client_id: env.GOOGLE_CLIENT_ID,
-      client_secret: env.GOOGLE_CLIENT_SECRET,
-      redirect_uri: redirectUri,
-      grant_type: "authorization_code",
-    }),
-  });
-  if (!tokenRes.ok) {
-    logStructured("error", "Client Google OAuth token failed", { status: tokenRes.status });
-    return new Response("No se pudo autenticar con Google.", { status: 401 });
-  }
-
-  const tokenData = (await tokenRes.json()) as { access_token?: string };
-  const userRes = await fetch("https://www.googleapis.com/oauth2/v3/userinfo", {
-    headers: { Authorization: `Bearer ${tokenData.access_token}` },
-  });
-  if (!userRes.ok) return new Response("No se pudo leer perfil Google.", { status: 401 });
-
-  const gProfile = (await userRes.json()) as {
-    sub?: string;
-    email?: string;
-    email_verified?: boolean;
-    name?: string;
-  };
-  if (!gProfile.sub || !gProfile.email || !gProfile.email_verified) {
-    return new Response("Se requiere una cuenta de Google con correo verificado.", { status: 403 });
-  }
-
-  const email = gProfile.email.trim().toLowerCase();
-
-  // Verificar bloqueo LFPDPPP de 120 días tras baja definitiva
-  const emailHash = await sha256Hex(email);
-  const blocked = await env.digital
-    .prepare("SELECT blocked_until FROM deleted_blocks_120d WHERE hash_value = ? AND blocked_until > ?")
-    .bind(emailHash, nowIso())
-    .first<{ blocked_until: string }>();
-  if (blocked) {
-    return new Response(
-      "Esta cuenta se encuentra en periodo de retención y bloqueo legal de 120 días (LFPDPPP).",
-      { status: 403 }
-    );
-  }
-
-  // Buscar usuario ya registrado
-  const existing = await env.digital
-    .prepare("SELECT id, email, role, registration_completed, status FROM users WHERE email = ? OR google_sub = ?")
-    .bind(email, gProfile.sub)
-    .first<{ id: string; email: string; role: string; registration_completed: number; status: string }>();
-
-  const headers = new Headers();
-  headers.append("Set-Cookie", buildCookieString(OAUTH_STATE_COOKIE, "", reqUrl, env, 0, false));
-
-  if (existing && existing.registration_completed === 1) {
-    // Vincular google_sub si fue creado por admin como Tarjeta Propia
-    await env.digital
-      .prepare("UPDATE users SET google_sub = COALESCE(google_sub, ?), updated_at = ? WHERE id = ?")
-      .bind(gProfile.sub, nowIso(), existing.id)
-      .run();
-
-    const ssoCookie = await createSessionCookieForUser(reqUrl, env, existing);
-    headers.append("Set-Cookie", ssoCookie);
-    headers.append("Set-Cookie", buildCookieString(PENDING_GOOGLE_COOKIE, "", reqUrl, env, 0, false));
-    const dest =
-      stateObj.returnTo && (stateObj.returnTo.startsWith("/activar-llavero/") || stateObj.returnTo.startsWith("/cortesia/"))
-        ? stateObj.returnTo
-        : "/panel";
-    headers.set("Location", `${env.CLIENT_BASE_URL || reqUrl.origin}${dest}`);
-    return new Response(null, { status: 302, headers });
-  }
-
-  // Usuario aún no registrado: NO tocar D1 hasta que pulse "Aceptar" con las 4 casillas legales.
-  const pendingPayload = base64UrlEncode(
-    new TextEncoder().encode(
-      JSON.stringify({
-        sub: gProfile.sub,
-        email,
-        name: gProfile.name || "",
-        exp: Math.floor(Date.now() / 1000) + 45 * 60,
-      } satisfies PendingGoogleIdentity)
-    )
-  );
-  const sig = await hmacSign(pendingPayload, env.SESSION_SECRET);
-  headers.append("Set-Cookie", buildCookieString(PENDING_GOOGLE_COOKIE, `${pendingPayload}.${sig}`, reqUrl, env, 45 * 60, false));
-
-  const target =
-    stateObj.returnTo && (stateObj.returnTo.startsWith("/activar-llavero/") || stateObj.returnTo.startsWith("/cortesia/"))
-      ? stateObj.returnTo
-      : "/?tab=register";
-  headers.set("Location", `${env.CLIENT_BASE_URL || reqUrl.origin}${target}`);
-  return new Response(null, { status: 302, headers });
-}
-
-export async function getPendingGoogleIdentity(request: Request, env: Env): Promise<PendingGoogleIdentity | null> {
-  if (!env.SESSION_SECRET) return null;
-  const cookies = parseCookies(request);
-  const raw = cookies[PENDING_GOOGLE_COOKIE];
-  if (!raw || !raw.includes(".")) return null;
-  const [payloadB64, sig] = raw.split(".");
-  if (!payloadB64 || !sig) return null;
-  if (!(await hmacVerify(payloadB64, sig, env.SESSION_SECRET))) return null;
-  const bytes = base64UrlDecode(payloadB64);
-  if (!bytes) return null;
-  try {
-    const parsed = JSON.parse(new TextDecoder().decode(bytes)) as PendingGoogleIdentity;
-    if (!parsed.email || !parsed.sub || parsed.exp * 1000 < Date.now()) return null;
-    return parsed;
+    return atob(b64u.replace(/-/g, '+').replace(/_/g, '/'));
   } catch {
     return null;
   }
 }
 
-export async function getAuthenticatedClient(request: Request, env: Env): Promise<ClientSessionUser | null> {
-  if (!env.SESSION_SECRET) return null;
-  const cookies = parseCookies(request);
-  const raw = cookies[SESSION_COOKIE_NAME];
-  if (!raw || !raw.includes(".")) return null;
-  const [payloadB64, sig] = raw.split(".");
-  if (!payloadB64 || !sig) return null;
-  if (!(await hmacVerify(payloadB64, sig, env.SESSION_SECRET))) return null;
-  const bytes = base64UrlDecode(payloadB64);
-  if (!bytes) return null;
+export function parseCookies(request: Request): Record<string, string> {
+  const header = request.headers.get('Cookie') || '';
+  const out: Record<string, string> = {};
+  for (const part of header.split(';')) {
+    const idx = part.indexOf('=');
+    if (idx === -1) continue;
+    const k = part.slice(0, idx).trim();
+    const v = part.slice(idx + 1).trim();
+    if (k) out[k] = decodeURIComponent(v);
+  }
+  return out;
+}
 
-  let parsed: { sid: string; uid: string; exp: number };
+export function buildSsoCookie(name: string, value: string, maxAgeSeconds: number, requestUrl: string, env: Env, sharedDomain = true): string {
+  const u = new URL(requestUrl);
+  const parts = [`${name}=${encodeURIComponent(value)}`, 'Path=/', 'HttpOnly', 'SameSite=Lax', `Max-Age=${maxAgeSeconds}`];
+  if (u.protocol === 'https:') parts.push('Secure');
+  if (sharedDomain && env.SSO_COOKIE_DOMAIN && u.hostname.endsWith(env.SSO_COOKIE_DOMAIN.replace(/^\./, ''))) {
+    parts.push(`Domain=${env.SSO_COOKIE_DOMAIN}`);
+  }
+  return parts.join('; ');
+}
+
+export function getClientOrigin(request: Request, env: Env): string {
+  const u = new URL(request.url);
+  if (u.hostname === 'localhost' || u.hostname === '127.0.0.1') return u.origin;
+  return (env.CLIENT_BASE_URL || env.CLIENT_PANEL_URL || u.origin).replace(/\/+$/, '');
+}
+
+export function getAdminOrigin(request: Request, env: Env): string {
+  const u = new URL(request.url);
+  if (u.hostname === 'localhost' || u.hostname === '127.0.0.1') return u.origin;
+  return (env.ADMIN_BASE_URL || u.origin).replace(/\/+$/, '');
+}
+
+export function getPublicSiteOrigin(request: Request, env: Env): string {
+  if (env.PUBLIC_SITE_URL && env.PUBLIC_SITE_URL.trim()) return env.PUBLIC_SITE_URL.trim().replace(/\/+$/, '');
+  return new URL(request.url).origin;
+}
+
+export async function isAuthorizedAdminEmail(env: Env, email: string): Promise<boolean> {
+  const norm = (email || '').trim().toLowerCase();
+  if (!norm) return false;
+  // 1. Check ADMIN_EMAILS secret/var if configured
+  const envAdmins = (env.ADMIN_EMAILS || '').split(',').map((s) => s.trim().toLowerCase()).filter(Boolean);
+  if (envAdmins.includes(norm)) return true;
+
+  // 2. Check existing production `first_admin_email` in platform_settings
   try {
-    parsed = JSON.parse(new TextDecoder().decode(bytes));
+    const row = await env.digital
+      .prepare("SELECT value FROM platform_settings WHERE key = 'first_admin_email' LIMIT 1")
+      .first<{ value: string }>();
+    if (row?.value && row.value.trim().toLowerCase() === norm) return true;
+  } catch {
+    // ignore if table empty
+  }
+  return false;
+}
+
+function resolveOAuthClient(
+  request: Request,
+  env: Env,
+  mode: 'digital_card' | 'pagina_web' | 'admin'
+): { clientId: string; clientSecret: string; redirectUri: string; signKey: string } | null {
+  if (mode === 'admin') {
+    if (!env.GOOGLE_CLIENT_ID || !env.GOOGLE_CLIENT_SECRET) return null;
+    // EXACT existing Admin OAuth callback URL (UNCHANGED)
+    return {
+      clientId: env.GOOGLE_CLIENT_ID,
+      clientSecret: env.GOOGLE_CLIENT_SECRET,
+      redirectUri: `${getAdminOrigin(request, env)}/auth/google/callback`,
+      signKey: env.SESSION_SECRET || env.GOOGLE_CLIENT_SECRET,
+    };
+  }
+
+  if (mode === 'pagina_web' && env.GOOGLE_CLIENT_ID_PAGINAWEB && env.GOOGLE_CLIENT_SECRET_PAGINAWEB) {
+    const pwOrigin = (env.PAGINAWEB_BASE_URL || getClientOrigin(request, env)).replace(/\/+$/, '');
+    return {
+      clientId: env.GOOGLE_CLIENT_ID_PAGINAWEB,
+      clientSecret: env.GOOGLE_CLIENT_SECRET_PAGINAWEB,
+      redirectUri: `${pwOrigin}/auth/google/paginaweb/callback`,
+      signKey: env.SESSION_SECRET || env.GOOGLE_CLIENT_SECRET_PAGINAWEB,
+    };
+  }
+
+  // EXACT existing Digital Card OAuth callback URL (UNCHANGED)
+  if (!env.GOOGLE_CLIENT_ID || !env.GOOGLE_CLIENT_SECRET) return null;
+  return {
+    clientId: env.GOOGLE_CLIENT_ID,
+    clientSecret: env.GOOGLE_CLIENT_SECRET,
+    redirectUri: `${getClientOrigin(request, env)}/auth/google/callback`,
+    signKey: env.SESSION_SECRET || env.GOOGLE_CLIENT_SECRET,
+  };
+}
+
+export async function startGoogleOAuth(request: Request, env: Env, mode: 'digital_card' | 'pagina_web' | 'admin'): Promise<Response> {
+  const cfg = resolveOAuthClient(request, env, mode);
+  if (!cfg) {
+    return new Response('Faltan secretos GOOGLE_CLIENT_ID y GOOGLE_CLIENT_SECRET en Cloudflare.', { status: 503 });
+  }
+
+  const nonceBytes = new Uint8Array(20);
+  crypto.getRandomValues(nonceBytes);
+  const nonce = Array.from(nonceBytes, (b) => b.toString(16).padStart(2, '0')).join('');
+  const stateB64 = b64uEncode(JSON.stringify({ nonce, mode }));
+  const sig = (await hmacSha256Hex(cfg.signKey, stateB64)).slice(0, 24);
+  const state = `${stateB64}.${sig}`;
+
+  const authUrl = new URL('https://accounts.google.com/o/oauth2/v2/auth');
+  authUrl.searchParams.set('client_id', cfg.clientId);
+  authUrl.searchParams.set('redirect_uri', cfg.redirectUri);
+  authUrl.searchParams.set('response_type', 'code');
+  authUrl.searchParams.set('scope', 'openid email profile');
+  // Always open Google account selector so multi-Gmail users choose which account to use
+  authUrl.searchParams.set('prompt', 'select_account');
+  authUrl.searchParams.set('state', state);
+
+  return new Response(null, {
+    status: 302,
+    headers: {
+      Location: authUrl.toString(),
+      'Set-Cookie': buildSsoCookie(OAUTH_STATE_COOKIE, state, 600, request.url, env, false),
+      'Cache-Control': 'no-store',
+    },
+  });
+}
+
+export async function handleGoogleOAuthCallback(request: Request, env: Env, fallbackMode: 'digital_card' | 'pagina_web' | 'admin'): Promise<Response> {
+  const url = new URL(request.url);
+  const code = url.searchParams.get('code');
+  const state = url.searchParams.get('state');
+  const oauthErr = url.searchParams.get('error');
+
+  const clientOrigin = getClientOrigin(request, env);
+  const adminOrigin = getAdminOrigin(request, env);
+  const errBase = fallbackMode === 'admin' ? `${adminOrigin}/` : fallbackMode === 'pagina_web' ? `${clientOrigin}/paginaweb` : `${clientOrigin}/`;
+
+  if (oauthErr || !code || !state) return Response.redirect(`${errBase}?auth_error=cancelled`, 302);
+
+  const cookies = parseCookies(request);
+  if (!cookies[OAUTH_STATE_COOKIE] || cookies[OAUTH_STATE_COOKIE] !== state) {
+    return Response.redirect(`${errBase}?auth_error=invalid_state`, 302);
+  }
+
+  const [stateB64, sig] = state.split('.');
+  let parsed: { mode?: 'digital_card' | 'pagina_web' | 'admin' } = {};
+  try {
+    parsed = JSON.parse(b64uDecode(stateB64) || '{}');
+  } catch {
+    parsed = {};
+  }
+  const mode = parsed.mode || fallbackMode;
+  const cfg = resolveOAuthClient(request, env, mode);
+  if (!cfg) return Response.redirect(`${errBase}?auth_error=oauth_not_configured`, 302);
+
+  const expectedSig = (await hmacSha256Hex(cfg.signKey, stateB64)).slice(0, 24);
+  if (!sig || !timingSafeEqualHex(expectedSig, sig)) {
+    return Response.redirect(`${errBase}?auth_error=state_tampered`, 302);
+  }
+
+  const tokenRes = await fetch('https://oauth2.googleapis.com/token', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+    body: new URLSearchParams({
+      code,
+      client_id: cfg.clientId,
+      client_secret: cfg.clientSecret,
+      redirect_uri: cfg.redirectUri,
+      grant_type: 'authorization_code',
+    }),
+  });
+  if (!tokenRes.ok) return Response.redirect(`${errBase}?auth_error=token_exchange_failed`, 302);
+
+  const tokenData = (await tokenRes.json()) as { access_token?: string };
+  if (!tokenData.access_token) return Response.redirect(`${errBase}?auth_error=no_access_token`, 302);
+
+  const userRes = await fetch('https://www.googleapis.com/oauth2/v3/userinfo', {
+    headers: { Authorization: `Bearer ${tokenData.access_token}` },
+  });
+  if (!userRes.ok) return Response.redirect(`${errBase}?auth_error=userinfo_failed`, 302);
+
+  const gUser = (await userRes.json()) as { sub?: string; email?: string; email_verified?: boolean; name?: string };
+  if (!gUser.sub || !gUser.email || !gUser.email_verified) {
+    return Response.redirect(`${errBase}?auth_error=unverified_email`, 302);
+  }
+
+  const email = gUser.email.trim().toLowerCase();
+  const nowIso = new Date().toISOString();
+
+  // Preserve production Master Admin rule: if logging into Admin Panel and no first_admin_email exists yet, lock it!
+  let isAdmin = await isAuthorizedAdminEmail(env, email);
+  if (mode === 'admin' && !isAdmin) {
+    const firstRow = await env.digital
+      .prepare("SELECT value FROM platform_settings WHERE key = 'first_admin_email' LIMIT 1")
+      .first<{ value: string }>();
+    if (!firstRow?.value) {
+      await env.digital
+        .prepare("INSERT OR REPLACE INTO platform_settings (key, value, updated_at) VALUES ('first_admin_email', ?, ?)")
+        .bind(email, nowIso)
+        .run();
+      isAdmin = true;
+    } else {
+      return Response.redirect(`${adminOrigin}/?auth_error=not_admin`, 302);
+    }
+  }
+
+  let user = await env.digital.prepare('SELECT * FROM users WHERE email = ? LIMIT 1').bind(email).first<UserRow>();
+  if (!user) {
+    const uid = crypto.randomUUID();
+    await env.digital
+      .prepare(
+        `INSERT INTO users (id, google_sub, email, role, legal_full_name, legal_accepted, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
+      )
+      .bind(uid, gUser.sub, email, isAdmin ? 'admin' : 'client', gUser.name || null, isAdmin ? 1 : 0, nowIso, nowIso)
+      .run();
+    user = await env.digital.prepare('SELECT * FROM users WHERE id = ?').bind(uid).first<UserRow>();
+  } else {
+    const updates = ['updated_at = ?'];
+    const binds: unknown[] = [nowIso];
+    if (!user.google_sub) {
+      updates.push('google_sub = ?');
+      binds.push(gUser.sub);
+    }
+    if (isAdmin && user.role !== 'admin') {
+      updates.push("role = 'admin'", 'legal_accepted = 1');
+    }
+    binds.push(user.id);
+    await env.digital.prepare(`UPDATE users SET ${updates.join(', ')} WHERE id = ?`).bind(...binds).run();
+    user = await env.digital.prepare('SELECT * FROM users WHERE id = ?').bind(user.id).first<UserRow>();
+  }
+
+  if (!user) return Response.redirect(`${errBase}?auth_error=user_creation_failed`, 302);
+
+  // Create shared persistent 90-day SSO session across .waltermediastudio.com
+  const rawBytes = new Uint8Array(32);
+  crypto.getRandomValues(rawBytes);
+  const rawToken = Array.from(rawBytes, (b) => b.toString(16).padStart(2, '0')).join('');
+  const tokenHash = await sha256Hex(rawToken);
+  const expiresAt = new Date(Date.now() + SESSION_TTL_SECONDS * 1000).toISOString();
+
+  await env.digital
+    .prepare('INSERT INTO sessions (token_hash, user_id, email, role, expires_at, created_at) VALUES (?, ?, ?, ?, ?, ?)')
+    .bind(tokenHash, user.id, user.email, user.role, expiresAt, nowIso)
+    .run();
+
+  const signSecret = env.SESSION_SECRET || env.GOOGLE_CLIENT_SECRET || 'wms-sso-secret';
+  const payloadB64 = b64uEncode(
+    JSON.stringify({
+      sid: rawToken,
+      uid: user.id,
+      email: user.email,
+      role: user.role,
+      exp: Math.floor(Date.parse(expiresAt) / 1000),
+    })
+  );
+  const cookieSig = await hmacSha256Hex(signSecret, payloadB64);
+  const cookieVal = `${payloadB64}.${cookieSig}`;
+
+  const dest =
+    mode === 'admin'
+      ? `${adminOrigin}/`
+      : mode === 'pagina_web'
+        ? `${clientOrigin}/paginaweb/panel`
+        : `${clientOrigin}/panel`;
+
+  const headers = new Headers();
+  headers.set('Location', dest);
+  headers.append('Set-Cookie', buildSsoCookie(SESSION_COOKIE_NAME, cookieVal, SESSION_TTL_SECONDS, request.url, env, true));
+  headers.append('Set-Cookie', buildSsoCookie(OAUTH_STATE_COOKIE, '', 0, request.url, env, false));
+  headers.set('Cache-Control', 'no-store');
+  return new Response(null, { status: 302, headers });
+}
+
+export async function getSessionUser(request: Request, env: Env): Promise<UserRow | null> {
+  const cookies = parseCookies(request);
+  const token = cookies[SESSION_COOKIE_NAME];
+  if (!token || !token.includes('.')) return null;
+
+  const [payloadB64, sig] = token.split('.');
+  if (!payloadB64 || !sig) return null;
+
+  const signSecret = env.SESSION_SECRET || env.GOOGLE_CLIENT_SECRET || 'wms-sso-secret';
+  const expectedSig = await hmacSha256Hex(signSecret, payloadB64);
+  if (!timingSafeEqualHex(expectedSig, sig)) return null;
+
+  const decoded = b64uDecode(payloadB64);
+  if (!decoded) return null;
+  let parsed: { sid?: string; uid?: string; exp?: number };
+  try {
+    parsed = JSON.parse(decoded);
   } catch {
     return null;
   }
   if (!parsed.sid || !parsed.exp || parsed.exp * 1000 < Date.now()) return null;
 
   const tokenHash = await sha256Hex(parsed.sid);
-  const row = await env.digital
-    .prepare(
-      `SELECT u.id, u.email, u.role, u.google_sub, u.legal_full_name, u.phone_country_code, u.phone_number,
-              u.account_plan, u.is_courtesy, u.registration_completed, u.status,
-              u.vencimiento_web, u.vencimiento_tarjeta, u.vencimiento_nfc, u.vencimiento_llavero, u.created_at
-       FROM sessions s
-       JOIN users u ON u.id = s.user_id
-       WHERE s.token_hash = ? AND s.expires_at > ?`
-    )
-    .bind(tokenHash, nowIso())
-    .first<ClientSessionUser>();
+  const nowIso = new Date().toISOString();
+  const sess = await env.digital
+    .prepare('SELECT user_id, expires_at FROM sessions WHERE token_hash = ? AND expires_at > ? LIMIT 1')
+    .bind(tokenHash, nowIso)
+    .first<{ user_id: string; expires_at: string }>();
+  if (!sess) return null;
 
-  return row || null;
+  const user = await env.digital.prepare('SELECT * FROM users WHERE id = ? LIMIT 1').bind(sess.user_id).first<UserRow>();
+  if (!user) return null;
+
+  // Ensure legal_accepted recognizes both new column and legacy registration_completed
+  if (!user.legal_accepted && user.registration_completed) {
+    user.legal_accepted = 1;
+  }
+  return user;
 }
 
-export async function logoutClient(request: Request, env: Env): Promise<Response> {
-  const reqUrl = new URL(request.url);
+export async function logoutSession(request: Request, env: Env): Promise<Response> {
   const cookies = parseCookies(request);
-  const raw = cookies[SESSION_COOKIE_NAME];
-  if (raw && raw.includes(".")) {
-    const bytes = base64UrlDecode(raw.split(".")[0]);
-    if (bytes) {
+  const token = cookies[SESSION_COOKIE_NAME];
+  if (token && token.includes('.')) {
+    const decoded = b64uDecode(token.split('.')[0]);
+    if (decoded) {
       try {
-        const parsed = JSON.parse(new TextDecoder().decode(bytes)) as { sid?: string };
+        const parsed = JSON.parse(decoded) as { sid?: string };
         if (parsed.sid) {
-          const hash = await sha256Hex(parsed.sid);
-          await env.digital.prepare("DELETE FROM sessions WHERE token_hash = ?").bind(hash).run();
+          await env.digital.prepare('DELETE FROM sessions WHERE token_hash = ?').bind(await sha256Hex(parsed.sid)).run();
         }
       } catch {
         // ignore
       }
     }
   }
-  const headers = new Headers();
-  headers.set("Location", `${env.CLIENT_BASE_URL || reqUrl.origin}/`);
-  headers.append("Set-Cookie", buildCookieString(SESSION_COOKIE_NAME, "", reqUrl, env, 0, true));
-  headers.append("Set-Cookie", buildCookieString(PENDING_GOOGLE_COOKIE, "", reqUrl, env, 0, false));
-  return new Response(null, { status: 302, headers });
-}
-
-export function clearPendingCookieHeader(requestUrl: URL, env: Env): string {
-  return buildCookieString(PENDING_GOOGLE_COOKIE, "", requestUrl, env, 0, false);
+  const headers = new Headers({ 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
+  headers.append('Set-Cookie', buildSsoCookie(SESSION_COOKIE_NAME, '', 0, request.url, env, true));
+  headers.append('Set-Cookie', buildSsoCookie(SESSION_COOKIE_NAME, '', 0, request.url, env, false));
+  return new Response(JSON.stringify({ ok: true }), { status: 200, headers });
 }

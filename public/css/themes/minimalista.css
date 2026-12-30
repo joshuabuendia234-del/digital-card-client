@@ -1,0 +1,21 @@
+/* Tema 2: Minimalista (Limpio, editorial, espacio generoso, líneas finas) */
+.theme-minimalista {
+  --bg-page: #fafafa;
+  --bg-card: #ffffff;
+  --text-main: #111111;
+  --text-muted: #666666;
+  --border-card: #e5e5e5;
+  --accent: #111111;
+  --accent-text: #ffffff;
+  --radius-card: 6px;
+  --radius-btn: 4px;
+  --shadow-card: none;
+}
+
+.theme-minimalista .card-section {
+  border-width: 1px;
+}
+
+.theme-minimalista .public-tab-btn {
+  border-radius: 4px;
+}

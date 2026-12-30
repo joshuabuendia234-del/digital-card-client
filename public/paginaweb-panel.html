@@ -1,0 +1,85 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Página Web Express — Panel</title>
+  <link rel="manifest" href="/manifest-paginaweb.webmanifest" />
+  <meta name="theme-color" content="#000000" />
+  <link rel="stylesheet" href="/css/base.css" />
+  <link rel="stylesheet" href="/css/portal.css" />
+  <link rel="stylesheet" href="/css/themes/corporativo.css" />
+  <link rel="stylesheet" href="/css/themes/minimalista.css" />
+  <link rel="stylesheet" href="/css/themes/creativo.css" />
+  <link rel="stylesheet" href="/css/themes/ejecutivo.css" />
+  <link rel="stylesheet" href="/css/themes/industrial.css" />
+</head>
+<body class="portal-body" data-product="pagina_web">
+  <header class="portal-topbar">
+    <div class="brand-lockup">
+      <span class="brand-title-xl brand-gold">Página Web Express</span>
+    </div>
+    <div class="row-actions">
+      <span id="panel-user-email" class="promo-badge hidden"></span>
+      <button type="button" id="btn-pwa-fixed" class="btn-subtle hidden">Instalar App</button>
+      <a id="btn-go-admin" class="btn-outline-gold hidden" href="/admin">Panel Admin</a>
+      <button type="button" id="btn-logout" class="btn-subtle hidden">Cerrar sesión</button>
+    </div>
+  </header>
+
+  <main class="portal-container">
+    <section id="panel-unauth" class="portal-card hidden">
+      <h2>Inicia sesión en Página Web Express</h2>
+      <p>Accede con tu cuenta de Gmail para administrar tu Página Web Express.</p>
+      <a class="btn-matte-gold" href="/auth/google/paginaweb" style="max-width:300px">Continuar con Google</a>
+    </section>
+
+    <div id="panel-main-root" class="hidden">
+      <div id="quick-switch-slot" class="quick-switch-bar"></div>
+      <div id="trial-banner-slot"></div>
+      <div id="contrata-ya-slot"></div>
+      <div id="editor-root"></div>
+      <div id="post-save-root"></div>
+    </div>
+  </main>
+
+  <dialog id="modal-legal-4" class="dc-modal">
+    <div class="dc-modal-head">
+      <h2>Aceptación Legal Obligatoria</h2>
+    </div>
+    <div class="dc-modal-body">
+      <p class="cost-desc">Antes de ingresar a tu panel de Página Web Express, marca las 4 casillas obligatorias:</p>
+      <label class="checkbox-card">
+        <input type="checkbox" id="chk-l-1" />
+        <span><strong>(a) Términos y Condiciones</strong> — <button type="button" class="link-btn" id="view-doc-1">Leer documento</button></span>
+      </label>
+      <label class="checkbox-card">
+        <input type="checkbox" id="chk-l-2" />
+        <span><strong>(b) Política de Retención y Respaldo</strong> — <button type="button" class="link-btn" id="view-doc-2">Leer documento</button></span>
+      </label>
+      <label class="checkbox-card">
+        <input type="checkbox" id="chk-l-3" />
+        <span><strong>(c) Aviso de Privacidad (LFPDPPP)</strong> — <button type="button" class="link-btn" id="view-doc-3">Leer documento</button></span>
+      </label>
+      <label class="checkbox-card">
+        <input type="checkbox" id="chk-l-4" />
+        <span><strong>(d) Uso Lícito y Deslinde de Responsabilidad</strong> — <button type="button" class="link-btn" id="view-doc-4">Leer documento</button></span>
+      </label>
+      <button type="button" id="btn-accept-4-legal" class="btn-gold" disabled>Acepto los términos</button>
+      <p id="legal-4-feedback" class="form-feedback"></p>
+    </div>
+  </dialog>
+
+  <dialog id="modal-doc-reader" class="dc-modal">
+    <div class="dc-modal-head">
+      <h2 id="doc-reader-title">Documento</h2>
+      <button type="button" class="modal-close" id="close-doc-reader" aria-label="Cerrar">×</button>
+    </div>
+    <div id="doc-reader-body" class="dc-modal-body preformatted-legal"></div>
+  </dialog>
+
+  <script src="/js/common.js" defer></script>
+  <script src="/js/qr-client.js" defer></script>
+  <script src="/js/panel.js" defer></script>
+</body>
+</html>

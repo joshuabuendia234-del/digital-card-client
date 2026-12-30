@@ -1,0 +1,26 @@
+/* Tema 3: Creativo (Expresivo, vibrante, ideal para artistas, espectáculos y marcas modernas) */
+.theme-creativo {
+  --bg-page: #180c24;
+  --bg-card: #241336;
+  --text-main: #faf5ff;
+  --text-muted: #d8b4fe;
+  --border-card: rgba(232, 121, 249, 0.28);
+  --accent: #db2777;
+  --accent-text: #ffffff;
+  --radius-card: 22px;
+  --radius-btn: 999px;
+  --shadow-card: 0 12px 32px rgba(0, 0, 0, 0.35);
+}
+
+.theme-creativo .btn-action {
+  background: linear-gradient(135deg, #db2777, #9333ea);
+}
+
+.theme-creativo .btn-whatsapp {
+  background: linear-gradient(135deg, #16a34a, #059669);
+}
+
+.theme-creativo .cost-card,
+.theme-creativo .review-item {
+  background: rgba(255, 255, 255, 0.04);
+}

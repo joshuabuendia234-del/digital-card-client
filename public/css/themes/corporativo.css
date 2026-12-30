@@ -1,0 +1,18 @@
+/* Tema 1: Corporativo (Confianza institucional, azul profundo y estructura limpia) */
+.theme-corporativo {
+  --bg-page: #eef2f7;
+  --bg-card: #ffffff;
+  --text-main: #0f172a;
+  --text-muted: #475569;
+  --border-card: #cbd5e1;
+  --accent: #1e3a8a;
+  --accent-text: #ffffff;
+  --radius-card: 12px;
+  --radius-btn: 8px;
+  --shadow-card: 0 6px 20px rgba(15, 23, 42, 0.08);
+}
+
+.theme-corporativo .section-heading {
+  border-left: 4px solid #1e3a8a;
+  padding-left: 10px;
+}
