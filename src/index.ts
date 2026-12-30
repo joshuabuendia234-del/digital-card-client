@@ -1,5 +1,5 @@
 import type { Env } from './types';
-import { getClientOrigin, getSessionUser, handleGoogleOAuthCallback, logoutSession, startGoogleOAuth } from './lib/auth';
+import { getClientOrigin, getPublicSiteOrigin, getSessionUser, handleGoogleOAuthCallback, logoutSession, startGoogleOAuth } from './lib/auth';
 import { ensureBootstrapped } from './lib/bootstrap';
 import { jsonResponse, SECURITY_HEADERS, withSecurityHeaders } from './lib/security';
 import { handlePublicConfig, handleServeR2Media } from './api/config';
@@ -58,44 +58,51 @@ function buildAdaptiveIconSvg(size: number): Response {
 export default {
   async fetch(request: Request, env: Env): Promise<Response> {
     const url = new URL(request.url);
-    const pathname = url.pathname.replace(/\/+$/, '') || '/';
+    const rawPath = url.pathname.replace(/\/+$/, '') || '/';
+    const pathname = rawPath.toLowerCase();
     const method = request.method.toUpperCase();
+    const isRead = method === 'GET' || method === 'HEAD';
 
     try {
-      if (pathname.startsWith('/css/') || pathname.startsWith('/js/') || pathname === '/favicon.ico') {
-        return serveAsset(request, env, pathname);
+      if ((pathname.startsWith('/css/') || pathname.startsWith('/js/') || pathname === '/favicon.ico') && isRead) {
+        return serveAsset(request, env, rawPath);
       }
-      if (pathname === '/manifest-digitalcard.webmanifest' && method === 'GET') return buildPwaManifest('digital_card');
-      if (pathname === '/manifest-paginaweb.webmanifest' && method === 'GET') return buildPwaManifest('pagina_web');
-      if (pathname === '/icon-192.svg' && method === 'GET') return buildAdaptiveIconSvg(192);
-      if (pathname === '/icon-512.svg' && method === 'GET') return buildAdaptiveIconSvg(512);
-      if (pathname === '/health' && method === 'GET') return jsonResponse({ ok: true, service: 'digital-card-client' });
+      if (pathname === '/manifest-digitalcard.webmanifest' && isRead) return buildPwaManifest('digital_card');
+      if (pathname === '/manifest-paginaweb.webmanifest' && isRead) return buildPwaManifest('pagina_web');
+      if (pathname === '/icon-192.svg' && isRead) return buildAdaptiveIconSvg(192);
+      if (pathname === '/icon-512.svg' && isRead) return buildAdaptiveIconSvg(512);
+      if (pathname === '/health' && isRead) return jsonResponse({ ok: true, service: 'digital-card-client' });
 
-      if (pathname.startsWith('/media/') && method === 'GET') {
-        return handleServeR2Media(pathname.slice('/media/'.length), env);
+      if (pathname.startsWith('/media/') && isRead) {
+        return handleServeR2Media(rawPath.slice('/media/'.length), env);
+      }
+
+      // Promo share card redirect if opened on client domain
+      if ((pathname === '/compartir' || pathname === '/compartir.html') && isRead) {
+        return Response.redirect(`${getPublicSiteOrigin(request, env)}/compartir`, 302);
       }
 
       // Google OAuth 2.0 (preserving existing /auth/google/callback for Digital Card + adding /auth/google/paginaweb/callback)
-      if (pathname === '/auth/google' && method === 'GET') return startGoogleOAuth(request, env, 'digital_card');
-      if (pathname === '/auth/google/callback' && method === 'GET') {
+      if (pathname === '/auth/google' && isRead) return startGoogleOAuth(request, env, 'digital_card');
+      if (pathname === '/auth/google/callback' && isRead) {
         await ensureBootstrapped(env);
         return handleGoogleOAuthCallback(request, env, 'digital_card');
       }
-      if (pathname === '/auth/google/paginaweb' && method === 'GET') return startGoogleOAuth(request, env, 'pagina_web');
-      if (pathname === '/auth/google/paginaweb/callback' && method === 'GET') {
+      if (pathname === '/auth/google/paginaweb' && isRead) return startGoogleOAuth(request, env, 'pagina_web');
+      if (pathname === '/auth/google/paginaweb/callback' && isRead) {
         await ensureBootstrapped(env);
         return handleGoogleOAuthCallback(request, env, 'pagina_web');
       }
       if (pathname === '/api/auth/logout' && method === 'POST') return logoutSession(request, env);
 
       // Clean Landings with Mandatory Persistent Session Auto-Redirect
-      if ((pathname === '/' || pathname === '/digitalcard') && method === 'GET') {
+      if ((pathname === '/' || pathname === '/index.html' || pathname === '/digitalcard') && isRead) {
         await ensureBootstrapped(env);
         const user = await getSessionUser(request, env);
         if (user) return Response.redirect(`${getClientOrigin(request, env)}/panel`, 302);
         return serveAsset(request, env, '/index.html');
       }
-      if (pathname === '/paginaweb' && method === 'GET') {
+      if ((pathname === '/paginaweb' || pathname === '/paginaweb.html') && isRead) {
         await ensureBootstrapped(env);
         const user = await getSessionUser(request, env);
         if (user) return Response.redirect(`${getClientOrigin(request, env)}/paginaweb/panel`, 302);
@@ -103,8 +110,8 @@ export default {
       }
 
       // Separate Private Product Panels
-      if ((pathname === '/panel' || pathname === '/digitalcard/panel') && method === 'GET') return serveAsset(request, env, '/panel.html');
-      if (pathname === '/paginaweb/panel' && method === 'GET') return serveAsset(request, env, '/paginaweb-panel.html');
+      if ((pathname === '/panel' || pathname === '/panel.html' || pathname === '/digitalcard/panel') && isRead) return serveAsset(request, env, '/panel.html');
+      if ((pathname === '/paginaweb/panel' || pathname === '/paginaweb-panel.html') && isRead) return serveAsset(request, env, '/paginaweb-panel.html');
 
       // Payment Webhooks (Stripe, Mercado Pago, PayPal — strictly idempotent)
       if (pathname === '/api/webhooks/stripe' && method === 'POST') return handleStripeWebhook(request, env);
@@ -131,6 +138,11 @@ export default {
       if (pNip && method === 'POST') return handleRedeemNip(pNip[1], request, env);
       const pSoft = pathname.match(/^\/api\/client\/profile\/([a-zA-Z0-9-]+)\/soft-delete$/);
       if (pSoft && method === 'POST') return handleClientSoftDelete(pSoft[1], request, env);
+
+      // If someone accidentally opens a public client link (e.g. /payasito.com or /www.payasito.com) on the client subdomain, redirect cleanly to public site!
+      if (isRead && /^\/(www\.)?[a-z0-9-]+\.com$/.test(pathname)) {
+        return Response.redirect(`${getPublicSiteOrigin(request, env)}${pathname}`, 302);
+      }
 
       return jsonResponse({ error: 'Ruta no encontrada.' }, 404);
     } catch (err) {
