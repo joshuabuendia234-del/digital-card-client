@@ -38,6 +38,7 @@
 
   let state = null;
   let justCreatedProfile = false;
+  let currentEditorTab = 'datos';
 
   function currentPerfilIdParam() {
     return new URLSearchParams(window.location.search).get('perfilId') || '';
@@ -584,9 +585,13 @@
       { id: 'temas', label: '5 Temas y Vista Previa' },
     ];
 
-    let activeTab = 'datos';
+    let activeTab = currentEditorTab || 'datos';
     const tabBtns = [];
     const tabPanels = {};
+    let footerSaveBtn = null;
+    const syncFooterVisibility = () => {
+      if (footerSaveBtn) footerSaveBtn.classList.toggle('hidden', activeTab === 'media');
+    };
     const tabBar = el('div', { className: 'panel-tabs' });
     for (const t of tabs) {
       const b = el('button', {
@@ -595,8 +600,10 @@
         textContent: t.label,
         onClick: () => {
           activeTab = t.id;
+          currentEditorTab = activeTab;
           tabBtns.forEach((btn) => btn.classList.toggle('is-active', btn.dataset.tid === activeTab));
           for (const [k, pnl] of Object.entries(tabPanels)) pnl.classList.toggle('hidden', k !== activeTab);
+          syncFooterVisibility();
           if (activeTab === 'temas') renderLivePreview();
         },
       });
@@ -736,8 +743,8 @@
               const r = await apiJson(`/api/client/profile/${profile.id}/media/photo`, { method: 'POST', body: fd });
               if (!r.ok) throw new Error(r.data.error);
               c.photoKey = r.data.key;
-              showToast('Foto de servicio subida. Pulsa Guardar cambios.');
-              renderCosts();
+              if (!c.title || !c.title.trim()) c.title = 'Servicio';
+              await saveDraft('Foto de servicio subida y guardada automáticamente.');
             } catch (e) {
               showToast(e.message, true);
             }
@@ -843,8 +850,8 @@
               const r = await apiJson(`/api/client/profile/${profile.id}/media/photo`, { method: 'POST', body: fd });
               if (!r.ok) throw new Error(r.data.error);
               l.photoKey = r.data.key;
-              showToast('Certificación subida (< 1 MB). Pulsa Guardar cambios.');
-              renderLogros();
+              if (!l.title || !l.title.trim()) l.title = 'Certificación';
+              await saveDraft('Certificación subida y guardada automáticamente.');
             } catch (e) {
               showToast(e.message, true);
             }
@@ -1072,7 +1079,7 @@
             fd.append('file', comp);
             const res = await apiJson(`/api/client/profile/${profile.id}/media/photo`, { method: 'POST', body: fd });
             if (!res.ok) throw new Error(res.data.error || 'Error al subir');
-            showToast('Fotografía subida correctamente a R2.');
+            showToast('Fotografía subida y guardada automáticamente.');
             await loadPanel();
           } catch (e) {
             showToast(e.message, true);
@@ -1250,9 +1257,15 @@
     card.appendChild(pPagos);
     card.appendChild(pTemas);
 
+    // Restore previously active tab across refreshes
+    for (const [k, pnl] of Object.entries(tabPanels)) pnl.classList.toggle('hidden', k !== activeTab);
+    if (activeTab === 'temas') renderLivePreview();
+
     // Save + Mass Content Deletion (Soft-Delete -> Respaldo Oculto)
+    footerSaveBtn = el('button', { type: 'button', className: 'btn-gold', textContent: 'Guardar Cambios', onClick: () => saveDraft() });
+    syncFooterVisibility();
     const footerActions = el('div', { className: 'row-actions', style: 'justify-content:space-between;margin-top:18px;padding-top:14px;border-top:1px solid rgba(212,175,55,0.22)' }, [
-      el('button', { type: 'button', className: 'btn-gold', textContent: 'Guardar Cambios', onClick: () => saveDraft() }),
+      footerSaveBtn,
       data.user.role !== 'admin'
         ? el('button', {
             type: 'button',
