@@ -82,34 +82,40 @@ function resolveOAuthClient(
   env: Env,
   mode: 'digital_card' | 'pagina_web' | 'admin'
 ): { clientId: string; clientSecret: string; redirectUri: string; signKey: string } | null {
+  const dcId = (env.GOOGLE_CLIENT_ID || '').trim();
+  const dcSec = (env.GOOGLE_CLIENT_SECRET || '').trim();
+  const pwId = (env.GOOGLE_CLIENT_ID_PAGINAWEB || '').trim();
+  const pwSec = (env.GOOGLE_CLIENT_SECRET_PAGINAWEB || '').trim();
+  const sessSec = (env.SESSION_SECRET || '').trim();
+
   if (mode === 'admin') {
-    if (!env.GOOGLE_CLIENT_ID || !env.GOOGLE_CLIENT_SECRET) return null;
+    if (!dcId || !dcSec) return null;
     // EXACT existing Admin OAuth callback URL (UNCHANGED)
     return {
-      clientId: env.GOOGLE_CLIENT_ID,
-      clientSecret: env.GOOGLE_CLIENT_SECRET,
+      clientId: dcId,
+      clientSecret: dcSec,
       redirectUri: `${getAdminOrigin(request, env)}/auth/google/callback`,
-      signKey: env.SESSION_SECRET || env.GOOGLE_CLIENT_SECRET,
+      signKey: sessSec || dcSec,
     };
   }
 
-  if (mode === 'pagina_web' && env.GOOGLE_CLIENT_ID_PAGINAWEB && env.GOOGLE_CLIENT_SECRET_PAGINAWEB) {
+  if (mode === 'pagina_web' && pwId && pwSec) {
     const pwOrigin = (env.PAGINAWEB_BASE_URL || getClientOrigin(request, env)).replace(/\/+$/, '');
     return {
-      clientId: env.GOOGLE_CLIENT_ID_PAGINAWEB,
-      clientSecret: env.GOOGLE_CLIENT_SECRET_PAGINAWEB,
+      clientId: pwId,
+      clientSecret: pwSec,
       redirectUri: `${pwOrigin}/auth/google/paginaweb/callback`,
-      signKey: env.SESSION_SECRET || env.GOOGLE_CLIENT_SECRET_PAGINAWEB,
+      signKey: sessSec || pwSec,
     };
   }
 
   // EXACT existing Digital Card OAuth callback URL (UNCHANGED)
-  if (!env.GOOGLE_CLIENT_ID || !env.GOOGLE_CLIENT_SECRET) return null;
+  if (!dcId || !dcSec) return null;
   return {
-    clientId: env.GOOGLE_CLIENT_ID,
-    clientSecret: env.GOOGLE_CLIENT_SECRET,
+    clientId: dcId,
+    clientSecret: dcSec,
     redirectUri: `${getClientOrigin(request, env)}/auth/google/callback`,
-    signKey: env.SESSION_SECRET || env.GOOGLE_CLIENT_SECRET,
+    signKey: sessSec || dcSec,
   };
 }
 
